@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0B1220" />
+  <title>I.Amigo — Sua I.A Amiga!</title>
+  <meta name="description" content="Converse com a I.Amigo, sua I.A Amiga: leve, acolhedora e pronta para bater papo sobre qualquer assunto." />
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g' cx='35%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23E0F2FE'/%3E%3Cstop offset='45%25' stop-color='%2338BDF8'/%3E%3Cstop offset='100%25' stop-color='%230284C7'/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='18' fill='%230B1220'/%3E%3Ccircle cx='32' cy='32' r='18' fill='url(%23g)'/%3E%3C/svg%3E"
+  />
+  <link rel="stylesheet" href="./src/styles.css" />
+</head>
+<body>
+  <div class="iamigo-bg-glow" aria-hidden="true"></div>
+
+  <div class="iamigo-app">
+    <header class="iamigo-header">
+      <div class="iamigo-brand">
+        <div class="iamigo-orb" aria-hidden="true">
+          <span class="iamigo-orb-core"></span>
+          <span class="iamigo-orb-ring"></span>
+        </div>
+        <div class="iamigo-brand-text">
+          <div class="iamigo-title-row">
+            <h1 id="brand-name" class="iamigo-title">I.Amigo</h1>
+            <span id="mode-badge" class="iamigo-badge iamigo-badge--local" title="Conversando em modo amigo local">
+              <span class="iamigo-badge-dot" aria-hidden="true"></span>
+              <span id="mode-badge-text">Modo Amigo Local</span>
+            </span>
+          </div>
+          <p id="brand-tagline" class="iamigo-tagline">Sua I.A Amiga!</p>
+        </div>
+      </div>
+
+      <nav class="iamigo-header-actions" aria-label="Ações da conversa">
+        <button type="button" id="btn-new-chat" class="iamigo-btn-ghost">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          <span>Nova conversa</span>
+        </button>
+        <button type="button" id="btn-worker-modal" class="iamigo-btn-ghost">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+          </svg>
+          <span>Conectar API (Worker)</span>
+        </button>
+      </nav>
+    </header>
+
+    <main class="iamigo-main">
+      <section
+        id="chat-messages"
+        class="iamigo-messages"
+        role="log"
+        aria-live="polite"
+        aria-relevant="additions"
+        aria-label="Histórico da conversa com I.Amigo"
+      ></section>
+
+      <div id="quick-chips" class="iamigo-chips" role="group" aria-label="Sugestões rápidas de conversa">
+        <button type="button" class="iamigo-chip" data-prompt="Como foi o seu dia?">Como foi o seu dia?</button>
+        <button type="button" class="iamigo-chip" data-prompt="Me indica uma música ou filme?">Me indica uma música ou filme?</button>
+        <button type="button" class="iamigo-chip" data-prompt="Bateu uma dúvida aleatória...">Bateu uma dúvida aleatória...</button>
+        <button type="button" class="iamigo-chip" data-prompt="Quero tirar uma ideia de projeto do papel">Quero tirar uma ideia de projeto do papel</button>
+      </div>
+    </main>
+
+    <footer class="iamigo-composer-wrap">
+      <form id="chat-form" class="iamigo-composer" novalidate>
+        <label for="chat-input" class="sr-only">Digite sua mensagem para a I.Amigo</label>
+        <textarea
+          id="chat-input"
+          class="iamigo-input"
+          rows="1"
+          maxlength="2000"
+          placeholder="Escreva qualquer coisa para conversar..."
+          autocomplete="off"
+        ></textarea>
+        <button
+          type="submit"
+          id="btn-send"
+          class="iamigo-send-btn"
+          disabled
+          aria-label="Enviar mensagem"
+          title="Enviar mensagem"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 2 11 13" />
+            <path d="M22 2 15 22 11 13 2 9 22 2Z" />
+          </svg>
+        </button>
+      </form>
+      <p class="iamigo-composer-hint">
+        <span>Enter envia</span>
+        <span aria-hidden="true">·</span>
+        <span>Shift+Enter quebra linha</span>
+      </p>
+    </footer>
+  </div>
+
+  <!-- Modal discreto para configurar URL pública do Cloudflare Worker (nunca API Key) -->
+  <div
+    id="worker-modal"
+    class="iamigo-modal-backdrop"
+    hidden
+    aria-hidden="true"
+  >
+    <div
+      class="iamigo-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="worker-modal-title"
+      aria-describedby="worker-modal-desc"
+    >
+      <div class="iamigo-modal-header">
+        <div>
+          <h2 id="worker-modal-title" class="iamigo-modal-title">Conectar API (Cloudflare Worker)</h2>
+          <p class="iamigo-modal-subtitle">Opcional — para ativar o modo Gemini Flash Online</p>
+        </div>
+        <button
+          type="button"
+          id="btn-close-modal"
+          class="iamigo-modal-close"
+          aria-label="Fechar janela de conexão"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div id="worker-modal-desc" class="iamigo-modal-body">
+        <div class="iamigo-security-note" role="note">
+          <strong>Segurança no navegador:</strong>
+          <span>
+            NUNCA coloque sua API Key do Gemini aqui ou no código do site. Informe apenas a
+            <strong>URL pública do seu Worker</strong> (a chave secreta fica protegida dentro do Cloudflare).
+          </span>
+        </div>
+
+        <label for="worker-url-input" class="iamigo-field-label">URL do Cloudflare Worker</label>
+        <input
+          type="url"
+          id="worker-url-input"
+          class="iamigo-field-input"
+          placeholder="https://iamigo-api.seuuser.workers.dev"
+          spellcheck="false"
+          autocomplete="off"
+        />
+        <p class="iamigo-field-help">
+          Salvo apenas no seu navegador (<code>localStorage</code>) para testes. Deixe vazio para voltar ao Modo Amigo Local.
+        </p>
+
+        <p id="worker-modal-status" class="iamigo-modal-status" aria-live="polite"></p>
+      </div>
+
+      <div class="iamigo-modal-footer">
+        <button type="button" id="btn-test-worker" class="iamigo-btn-ghost">Testar /health</button>
+        <button type="button" id="btn-clear-worker" class="iamigo-btn-ghost">Usar Modo Local</button>
+        <button type="button" id="btn-save-worker" class="iamigo-btn-primary">Salvar e Conectar</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./src/config.js"></script>
+  <script src="./src/iamigo.js"></script>
+</body>
+</html>
