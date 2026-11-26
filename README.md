@@ -4,10 +4,31 @@ Assistente conversacional leve, acolhedora e direta ao ponto: ela já abre diret
 
 ---
 
+## Como testar agora em Localhost (2 formas fáceis)
+
+> **Pré-requisito:** [Node.js 18+](https://nodejs.org) (zero instalação de pacotes `npm`!). O arquivo `.env` já está protegido no `.gitignore` para nunca vazar sua chave no GitHub.
+
+### Forma 1 — Direto pela interface (sem criar `.env`)
+1. Rode `node dev-server.js` (ou dê **2 cliques** em [`iniciar-local.bat`](./iniciar-local.bat) no Windows).
+2. Abra `http://localhost:4321` no navegador.
+3. Clique em **Conectar API** no topo -> aba **Teste rápido (Localhost)** e cole sua API Key do Google AI Studio (`AIza...`).
+   *(A chave fica salva apenas na aba atual do navegador em `sessionStorage`, nunca vai para o repositório e nunca aparece no site publicado.)*
+
+### Forma 2 — Usando arquivo `.env`
+1. Copie [`.env.example`](./.env.example) para `.env` na raiz do projeto.
+2. Abra o `.env` e cole sua chave em `GEMINI_API_KEY=...`.
+3. Rode `node dev-server.js` (ou `npm start` / `iniciar-local.bat`) e acesse `http://localhost:4321`.
+
+> Em ambos os casos, se não houver chave configurada, a I.Amigo continua funcionando normalmente em **Modo Amigo Local**.
+
+---
+
 ## Estrutura do projeto
 
-- `index.html`, `src/styles.css`, `src/iamigo.js` — Interface do chat e **Modo Amigo Local** (funciona imediatamente mesmo sem backend).
-- `src/config.js` — Configuração pública do frontend (onde entra **apenas** a URL pública do Cloudflare Worker).
+- `index.html`, `src/styles.css`, `src/iamigo.js` — Interface do chat, **Modo Amigo Local** e aba de teste rápido exclusiva para `localhost`.
+- `src/config.js` — Configuração pública do frontend (onde entra **apenas** a URL pública do Cloudflare Worker para produção).
+- `dev-server.js` — Servidor local em Node.js puro (porta `4321`), lê `.env`/`.dev.vars`, protege arquivos sensíveis com `404` e expõe `/api/health` e `/api/chat`.
+- `.env.example`, `package.json`, `iniciar-local.bat` — Modelo de variáveis locais, atalhos `npm start`/`npm run dev` e inicializador rápido para Windows.
 - `worker/worker.js` — Proxy seguro em Cloudflare Workers (ES Module sem dependências) que protege sua chave e conversa com a Gemini API Free Tier.
 - `worker/wrangler.toml` — Configuração do Worker (`iamigo-api`) caso queira publicar via Wrangler CLI.
 

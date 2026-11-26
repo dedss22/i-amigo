@@ -47,7 +47,7 @@
             <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
             <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
           </svg>
-          <span>Conectar API (Worker)</span>
+          <span>Conectar API</span>
         </button>
       </nav>
     </header>
@@ -103,7 +103,7 @@
     </footer>
   </div>
 
-  <!-- Modal discreto para configurar URL pública do Cloudflare Worker (nunca API Key) -->
+  <!-- Modal discreto de conexão API (Worker público em produção; teste rápido extra somente em localhost) -->
   <div
     id="worker-modal"
     class="iamigo-modal-backdrop"
@@ -119,8 +119,8 @@
     >
       <div class="iamigo-modal-header">
         <div>
-          <h2 id="worker-modal-title" class="iamigo-modal-title">Conectar API (Cloudflare Worker)</h2>
-          <p class="iamigo-modal-subtitle">Opcional — para ativar o modo Gemini Flash Online</p>
+          <h2 id="worker-modal-title" class="iamigo-modal-title">Conectar API</h2>
+          <p id="worker-modal-subtitle" class="iamigo-modal-subtitle">Opcional — para ativar o modo Gemini Flash Online</p>
         </div>
         <button
           type="button"
@@ -134,32 +134,113 @@
         </button>
       </div>
 
+      <div id="modal-tabs" class="iamigo-modal-tabs" role="tablist" aria-label="Modo de conexão da API" hidden>
+        <button
+          type="button"
+          id="tab-localhost"
+          class="iamigo-modal-tab"
+          role="tab"
+          aria-selected="false"
+          aria-controls="panel-localhost"
+        >
+          Teste rápido (Localhost)
+        </button>
+        <button
+          type="button"
+          id="tab-worker"
+          class="iamigo-modal-tab"
+          role="tab"
+          aria-selected="true"
+          aria-controls="panel-worker"
+        >
+          Cloudflare Worker (Site)
+        </button>
+      </div>
+
       <div id="worker-modal-desc" class="iamigo-modal-body">
-        <div class="iamigo-security-note" role="note">
-          <strong>Segurança no navegador:</strong>
-          <span>
-            NUNCA coloque sua API Key do Gemini aqui ou no código do site. Informe apenas a
-            <strong>URL pública do seu Worker</strong> (a chave secreta fica protegida dentro do Cloudflare).
-          </span>
+        <div id="panel-localhost" class="iamigo-modal-panel" role="tabpanel" aria-labelledby="tab-localhost" hidden>
+          <div class="iamigo-local-note" role="note">
+            <strong>Modo exclusivo de teste em localhost:</strong>
+            <span>
+              fica só nesta aba do navegador (<code>sessionStorage</code>), nunca vai pro GitHub e nunca aparece quando publicado online.
+            </span>
+          </div>
+
+          <label for="local-api-key-input" class="iamigo-field-label">API Key do Gemini</label>
+          <div class="iamigo-input-wrap">
+            <input
+              type="password"
+              id="local-api-key-input"
+              class="iamigo-field-input iamigo-field-input--with-action"
+              placeholder="AIza..."
+              spellcheck="false"
+              autocomplete="off"
+            />
+            <button
+              type="button"
+              id="btn-toggle-local-key"
+              class="iamigo-input-action"
+              aria-label="Mostrar API Key"
+              aria-pressed="false"
+            >
+              Mostrar
+            </button>
+          </div>
+
+          <label for="local-model-input" class="iamigo-field-label iamigo-field-label--spaced">Modelo Gemini (opcional)</label>
+          <input
+            type="text"
+            id="local-model-input"
+            class="iamigo-field-input"
+            list="local-model-presets"
+            value="gemini-3.8-flash"
+            placeholder="gemini-3.8-flash"
+            spellcheck="false"
+            autocomplete="off"
+          />
+          <datalist id="local-model-presets">
+            <option value="gemini-3.8-flash"></option>
+            <option value="gemini-2.5-flash"></option>
+            <option value="gemini-3.5-flash-lite"></option>
+            <option value="gemini-2.5-flash-lite"></option>
+          </datalist>
+          <p id="local-proxy-hint" class="iamigo-field-help">
+            Dica: rodando com <code>node dev-server.js</code>, as chamadas passam pelo proxy local <code>/api/chat</code> (ou aceitam um <code>.env</code>).
+          </p>
         </div>
 
-        <label for="worker-url-input" class="iamigo-field-label">URL do Cloudflare Worker</label>
-        <input
-          type="url"
-          id="worker-url-input"
-          class="iamigo-field-input"
-          placeholder="https://iamigo-api.seuuser.workers.dev"
-          spellcheck="false"
-          autocomplete="off"
-        />
-        <p class="iamigo-field-help">
-          Salvo apenas no seu navegador (<code>localStorage</code>) para testes. Deixe vazio para voltar ao Modo Amigo Local.
-        </p>
+        <div id="panel-worker" class="iamigo-modal-panel" role="tabpanel" aria-labelledby="tab-worker">
+          <div class="iamigo-security-note" role="note">
+            <strong>Segurança no navegador:</strong>
+            <span>
+              NUNCA coloque sua API Key do Gemini aqui ou no código do site. Informe apenas a
+              <strong>URL pública do seu Worker</strong> (a chave secreta fica protegida dentro do Cloudflare).
+            </span>
+          </div>
+
+          <label for="worker-url-input" class="iamigo-field-label">URL do Cloudflare Worker</label>
+          <input
+            type="url"
+            id="worker-url-input"
+            class="iamigo-field-input"
+            placeholder="https://iamigo-api.seuuser.workers.dev"
+            spellcheck="false"
+            autocomplete="off"
+          />
+          <p class="iamigo-field-help">
+            Salvo apenas no seu navegador (<code>localStorage</code>) para testes. Deixe vazio para voltar ao Modo Amigo Local.
+          </p>
+        </div>
 
         <p id="worker-modal-status" class="iamigo-modal-status" aria-live="polite"></p>
       </div>
 
-      <div class="iamigo-modal-footer">
+      <div id="footer-localhost" class="iamigo-modal-footer" hidden>
+        <button type="button" id="btn-clear-local-key" class="iamigo-btn-ghost">Limpar Chave</button>
+        <button type="button" id="btn-save-local-key" class="iamigo-btn-primary">Testar / Salvar no Localhost</button>
+      </div>
+
+      <div id="footer-worker" class="iamigo-modal-footer">
         <button type="button" id="btn-test-worker" class="iamigo-btn-ghost">Testar /health</button>
         <button type="button" id="btn-clear-worker" class="iamigo-btn-ghost">Usar Modo Local</button>
         <button type="button" id="btn-save-worker" class="iamigo-btn-primary">Salvar e Conectar</button>

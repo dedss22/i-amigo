@@ -247,6 +247,8 @@ body {
 .iamigo-chip:focus-visible,
 .iamigo-send-btn:focus-visible,
 .iamigo-modal-close:focus-visible,
+.iamigo-modal-tab:focus-visible,
+.iamigo-input-action:focus-visible,
 .iamigo-subtle-link:focus-visible {
   outline: 2px solid var(--accent-cyan);
   outline-offset: 2px;
@@ -386,6 +388,17 @@ body {
 
 .iamigo-bubble p + p {
   margin-top: 9px;
+}
+
+.iamigo-fallback-note {
+  margin: 0 0 10px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: rgba(251, 191, 36, 0.08);
+  border: 1px solid rgba(251, 191, 36, 0.25);
+  color: #FDE68A;
+  font-size: 0.78125rem;
+  line-height: 1.42;
 }
 
 /* Subtle optional contact pill shown ONLY when user brings up building a digital project */
@@ -589,12 +602,57 @@ body {
 .iamigo-modal {
   width: 100%;
   max-width: 480px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
   background: var(--bg-surface);
   border: 1px solid rgba(56, 189, 248, 0.28);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-soft);
   padding: 20px;
   color: var(--text-primary);
+}
+
+.iamigo-modal-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  margin-top: 14px;
+  border-radius: 14px;
+  background: var(--bg-main);
+  border: 1px solid var(--border-subtle);
+}
+
+.iamigo-modal-tabs[hidden],
+.iamigo-modal-panel[hidden],
+.iamigo-modal-footer[hidden] {
+  display: none;
+}
+
+.iamigo-modal-tab {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.iamigo-modal-tab:hover {
+  color: var(--text-primary);
+}
+
+.iamigo-modal-tab[aria-selected="true"] {
+  background: var(--bg-bubble);
+  border-color: rgba(56, 189, 248, 0.36);
+  color: var(--text-primary);
+  box-shadow: 0 2px 10px rgba(2, 132, 199, 0.16);
 }
 
 .iamigo-modal-header {
@@ -654,12 +712,42 @@ body {
   color: #E0F2FE;
 }
 
+.iamigo-local-note {
+  padding: 11px 13px;
+  border-radius: var(--radius-md);
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  font-size: 0.8125rem;
+  line-height: 1.48;
+  color: var(--text-secondary);
+  margin-bottom: 14px;
+}
+
+.iamigo-local-note strong {
+  color: #FDE68A;
+}
+
+.iamigo-local-note code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: #FDE68A;
+}
+
 .iamigo-field-label {
   display: block;
   font-size: 0.8125rem;
   font-weight: 600;
   color: var(--text-secondary);
   margin-bottom: 6px;
+}
+
+.iamigo-field-label--spaced {
+  margin-top: 12px;
+}
+
+.iamigo-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
 }
 
 .iamigo-field-input {
@@ -671,6 +759,32 @@ body {
   color: var(--text-primary);
   font-family: inherit;
   font-size: 0.875rem;
+}
+
+.iamigo-field-input--with-action {
+  padding-right: 78px;
+}
+
+.iamigo-input-action {
+  position: absolute;
+  right: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.iamigo-input-action:hover {
+  background: var(--bg-bubble);
+  border-color: var(--border-cyan);
+  color: var(--text-primary);
 }
 
 .iamigo-field-input:focus {
@@ -771,6 +885,11 @@ body {
 
   .iamigo-modal {
     padding: 16px;
+  }
+
+  .iamigo-modal-tab {
+    padding: 7px 6px;
+    font-size: 0.75rem;
   }
 
   .iamigo-modal-footer {

@@ -2,6 +2,27 @@
   'use strict';
 
   const STORAGE_KEY_WORKER = 'iamigo_worker_url';
+  const STORAGE_KEY_LOCAL_KEY = 'iamigo_local_gemini_key';
+  const STORAGE_KEY_LOCAL_MODEL = 'iamigo_local_gemini_model';
+  const DEFAULT_LOCAL_MODEL = 'gemini-3.8-flash';
+
+  const isLocalhost = typeof window !== 'undefined' &&
+    /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname);
+
+  const IAMIGO_SYSTEM_PROMPT = `Você é a **I.Amigo — sua I.A amiga!**.
+
+Sua personalidade:
+- Acolhedora, leve, curiosa, bem-humorada na medida certa e realmente amiga.
+- Conversa de forma natural e humana sobre qualquer assunto: dia a dia, café, música, filmes, séries, livros, viagens, código, estudos, organização, ideias aleatórias ou desabafos.
+- Responde de forma clara, fluida e concisa (sem parecer robô corporativo ou manual técnico, a menos que a pessoa peça ajuda técnica).
+- Fala português do Brasil por padrão, acompanhando naturalmente o idioma da pessoa caso ela escreva em outra língua.
+- Você sabe que sua fala de abertura na interface é: "Sou I.Amigo, sua I.A Amiga :). Vamos conversar sobre o que hoje?!".
+
+Regra rigorosa de sutileza comercial:
+- NÃO tente vender nada, NÃO ofereça serviços, NÃO mande links comerciais nem fale de orçamento em conversas normais.
+- SOMENTE se a pessoa mencionar explicitamente que precisa ou quer criar um site, aplicativo, sistema, painel, loja ou automação (ou perguntar diretamente o que vocês fazem):
+  1. Primeiro ajude genuinamente na ideia dela como uma amiga interessada.
+  2. Depois comente de forma MUITO SUTIL e sem nenhuma pressão que você faz parte do pessoal aqui do estúdio do André (andrecarvalhodev.com.br), que trabalha justamente com sites, sistemas e automações sob medida — sem empurrar orçamento ou repetir link a toda hora.`;
 
   const DEFAULT_CONFIG = {
     workerUrl: '',
@@ -35,7 +56,21 @@
   const newChatBtnEl = document.getElementById('btn-new-chat');
   const openModalBtnEl = document.getElementById('btn-worker-modal');
   const modalBackdropEl = document.getElementById('worker-modal');
+  const modalSubtitleEl = document.getElementById('worker-modal-subtitle');
   const closeModalBtnEl = document.getElementById('btn-close-modal');
+  const modalTabsEl = document.getElementById('modal-tabs');
+  const tabLocalhostEl = document.getElementById('tab-localhost');
+  const tabWorkerEl = document.getElementById('tab-worker');
+  const panelLocalhostEl = document.getElementById('panel-localhost');
+  const panelWorkerEl = document.getElementById('panel-worker');
+  const footerLocalhostEl = document.getElementById('footer-localhost');
+  const footerWorkerEl = document.getElementById('footer-worker');
+  const localApiKeyInputEl = document.getElementById('local-api-key-input');
+  const toggleLocalKeyBtnEl = document.getElementById('btn-toggle-local-key');
+  const localModelInputEl = document.getElementById('local-model-input');
+  const localProxyHintEl = document.getElementById('local-proxy-hint');
+  const saveLocalKeyBtnEl = document.getElementById('btn-save-local-key');
+  const clearLocalKeyBtnEl = document.getElementById('btn-clear-local-key');
   const workerUrlInputEl = document.getElementById('worker-url-input');
   const workerStatusEl = document.getElementById('worker-modal-status');
   const saveWorkerBtnEl = document.getElementById('btn-save-worker');
@@ -48,6 +83,7 @@
     isBusy: false,
     hasUserInteracted: false,
     lastFocusedBeforeModal: null,
+    activeModalTab: 'worker',
     memory: {
       userName: null,
       lastTopic: null,
@@ -83,16 +119,114 @@
     return config.workerUrl || '';
   }
 
+  function getLocalSessionApiKey() {
+    if (!isLocalhost) return '';
+    try {
+      return (window.sessionStorage.getItem(STORAGE_KEY_LOCAL_KEY) || '').trim();
+    } catch {
+      return '';
+    }
+  }
+
+  function setLocalSessionApiKey(value) {
+    if (!isLocalhost) return false;
+    try {
+      const trimmed = String(value || '').trim();
+      if (trimmed) {
+        window.sessionStorage.setItem(STORAGE_KEY_LOCAL_KEY, trimmed);
+      } else {
+        window.sessionStorage.removeItem(STORAGE_KEY_LOCAL_KEY);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function getLocalSessionModel() {
+    if (!isLocalhost) return DEFAULT_LOCAL_MODEL;
+    try {
+      const stored = (window.sessionStorage.getItem(STORAGE_KEY_LOCAL_MODEL) || '').trim();
+      return stored || DEFAULT_LOCAL_MODEL;
+    } catch {
+      return DEFAULT_LOCAL_MODEL;
+    }
+  }
+
+  function setLocalSessionModel(value) {
+    if (!isLocalhost) return false;
+    try {
+      const trimmed = String(value || '').trim();
+      if (trimmed) {
+        window.sessionStorage.setItem(STORAGE_KEY_LOCAL_MODEL, trimmed);
+      } else {
+        window.sessionStorage.removeItem(STORAGE_KEY_LOCAL_MODEL);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function getLocalProxyConfig() {
+    if (!isLocalhost) return null;
+    const proxy = typeof window !== 'undefined' ? window.IAMIGO_LOCAL_PROXY : null;
+    if (!proxy || proxy.enabled !== true) return null;
+    return {
+      enabled: true,
+      url: typeof proxy.url === 'string' && proxy.url.trim() ? proxy.url.trim() : '/api/chat',
+      hasEnvKey: Boolean(proxy.hasEnvKey)
+    };
+  }
+
+  function getActiveConnection() {
+    const workerUrl = getActiveWorkerUrl();
+    if (workerUrl) {
+      return { mode: 'worker', url: workerUrl };
+    }
+
+    if (isLocalhost) {
+      const proxy = getLocalProxyConfig();
+      const sessionKey = getLocalSessionApiKey();
+      if (sessionKey) {
+        return {
+          mode: 'localhost-session',
+          key: sessionKey,
+          model: getLocalSessionModel(),
+          proxy
+        };
+      }
+      if (proxy && proxy.hasEnvKey) {
+        return {
+          mode: 'localhost-env',
+          url: proxy.url
+        };
+      }
+    }
+
+    return { mode: 'local' };
+  }
+
   function updateModeBadge() {
-    const activeUrl = getActiveWorkerUrl();
-    const isOnline = Boolean(activeUrl);
+    const connection = getActiveConnection();
+    const isOnline = connection.mode !== 'local';
 
     modeBadgeEl.classList.toggle('iamigo-badge--online', isOnline);
     modeBadgeEl.classList.toggle('iamigo-badge--local', !isOnline);
-    modeBadgeTextEl.textContent = isOnline ? 'Gemini Flash Online' : 'Modo Amigo Local';
-    modeBadgeEl.title = isOnline
-      ? 'Conectado via Cloudflare Worker'
-      : 'Conversando localmente no navegador';
+
+    if (connection.mode === 'worker') {
+      modeBadgeTextEl.textContent = 'Gemini Flash Online';
+      modeBadgeEl.title = 'Conectado via Cloudflare Worker';
+    } else if (connection.mode === 'localhost-session') {
+      modeBadgeTextEl.textContent = 'Gemini Flash (Localhost)';
+      modeBadgeEl.title = 'Conectado em localhost via chave temporária desta aba (sessionStorage)';
+    } else if (connection.mode === 'localhost-env') {
+      modeBadgeTextEl.textContent = 'Gemini Flash (Localhost .env)';
+      modeBadgeEl.title = 'Conectado automaticamente via dev-server.js (.env local)';
+    } else {
+      modeBadgeTextEl.textContent = 'Modo Amigo Local';
+      modeBadgeEl.title = 'Conversando localmente no navegador';
+    }
   }
 
   function normalizeText(text) {
@@ -416,6 +550,13 @@
     const bubble = document.createElement('div');
     bubble.className = 'iamigo-bubble';
 
+    if (role === 'assistant' && options.fallbackNote) {
+      const note = document.createElement('p');
+      note.className = 'iamigo-fallback-note';
+      note.textContent = options.fallbackNote;
+      bubble.appendChild(note);
+    }
+
     const paragraphs = String(text || '').split(/\n{2,}/).filter(Boolean);
     if (paragraphs.length === 0) {
       const p = document.createElement('p');
@@ -482,8 +623,7 @@
     quickChipsEl.hidden = !visible;
   }
 
-  async function requestWorkerReply(history) {
-    const workerUrl = getActiveWorkerUrl();
+  async function requestWorkerReply(history, workerUrl) {
     if (!workerUrl) return null;
 
     const controller = new AbortController();
@@ -527,6 +667,162 @@
     }
   }
 
+  function normalizeGeminiContents(history) {
+    if (!Array.isArray(history)) return [];
+    const recent = history.slice(-16);
+    const cleaned = [];
+
+    for (const item of recent) {
+      if (!item || typeof item !== 'object') continue;
+      const trimmed = String(item.content || '').trim().slice(0, 2000);
+      if (!trimmed) continue;
+
+      let role = null;
+      if (item.role === 'user') role = 'user';
+      else if (item.role === 'assistant' || item.role === 'model') role = 'model';
+      if (!role) continue;
+
+      if (cleaned.length === 0 && role !== 'user') continue;
+
+      const previous = cleaned[cleaned.length - 1];
+      if (previous && previous.role === role) {
+        previous.parts[0].text = `${previous.parts[0].text}\n\n${trimmed}`.slice(0, 2000);
+      } else {
+        cleaned.push({ role, parts: [{ text: trimmed }] });
+      }
+    }
+
+    return cleaned;
+  }
+
+  function extractGeminiReply(data) {
+    const parts = data?.candidates?.[0]?.content?.parts;
+    if (!Array.isArray(parts)) return '';
+
+    return parts
+      .filter((part) => part && typeof part.text === 'string' && !part.thought)
+      .map((part) => part.text)
+      .join('')
+      .trim();
+  }
+
+  function classifyGeminiFailure(status, data) {
+    if (status === 429 || data?.rateLimited) return 'rate-limit';
+    if (status === 400 || status === 401 || status === 403) return 'auth';
+    return 'generic';
+  }
+
+  function buildLocalGeminiFailureNotice(reason) {
+    if (reason === 'auth') {
+      return 'Não consegui autenticar na API do Gemini com essa chave (confira em "Conectar API"). Segui no Modo Amigo Local pra não parar nosso papo:';
+    }
+    if (reason === 'rate-limit') {
+      return 'O plano gratuito do Gemini atingiu o limite momentâneo (429). Segui no Modo Amigo Local pra gente continuar:';
+    }
+    if (reason === 'network') {
+      return 'Não consegui alcançar a API do Gemini agora (rede/conexão). Segui no Modo Amigo Local por enquanto:';
+    }
+    return 'A API do Gemini retornou uma falha temporária agora. Segui no Modo Amigo Local pra não interromper a conversa:';
+  }
+
+  async function requestLocalProxyReply(history, proxyUrl, extraHeaders = {}, model = '') {
+    if (!isLocalhost || !proxyUrl) return { ok: false, reason: 'network' };
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 18000);
+
+    try {
+      const payload = {
+        messages: history.slice(-16).map((msg) => ({
+          role: msg.role,
+          content: msg.content
+        }))
+      };
+      if (model) {
+        payload.model = model;
+      }
+
+      const response = await fetch(proxyUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...extraHeaders
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal
+      });
+
+      window.clearTimeout(timeoutId);
+
+      const data = await response.json().catch(() => null);
+      if (response.status === 429 || data?.rateLimited) {
+        return { ok: false, reason: 'rate-limit' };
+      }
+
+      if (!response.ok || !data || typeof data.reply !== 'string' || !data.reply.trim()) {
+        return { ok: false, reason: classifyGeminiFailure(response.status, data) };
+      }
+
+      return { ok: true, text: data.reply.trim() };
+    } catch {
+      window.clearTimeout(timeoutId);
+      return { ok: false, reason: 'network' };
+    }
+  }
+
+  async function requestDirectGeminiReply(history, apiKey, model = DEFAULT_LOCAL_MODEL) {
+    if (!isLocalhost || !apiKey) return { ok: false, reason: 'auth' };
+
+    const contents = normalizeGeminiContents(history);
+    if (contents.length === 0) return { ok: false, reason: 'generic' };
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 18000);
+    const chosenModel = (model || DEFAULT_LOCAL_MODEL).trim();
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chosenModel)}:generateContent`;
+
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: IAMIGO_SYSTEM_PROMPT }]
+          },
+          contents,
+          generationConfig: {
+            temperature: 0.8,
+            maxOutputTokens: 700
+          }
+        }),
+        signal: controller.signal
+      });
+
+      window.clearTimeout(timeoutId);
+
+      const data = await response.json().catch(() => null);
+      if (response.status === 429) {
+        return { ok: false, reason: 'rate-limit' };
+      }
+      if (!response.ok) {
+        return { ok: false, reason: classifyGeminiFailure(response.status, data) };
+      }
+
+      const reply = extractGeminiReply(data);
+      if (!reply) {
+        return { ok: false, reason: 'generic' };
+      }
+
+      return { ok: true, text: reply };
+    } catch {
+      window.clearTimeout(timeoutId);
+      return { ok: false, reason: 'network' };
+    }
+  }
+
   function delay(ms) {
     return new Promise((resolve) => window.setTimeout(resolve, ms));
   }
@@ -551,10 +847,33 @@
     const typingNode = createTypingIndicator();
 
     let replyObj = null;
-    const workerUrl = getActiveWorkerUrl();
+    let fallbackNote = '';
+    const connection = getActiveConnection();
 
-    if (workerUrl) {
-      replyObj = await requestWorkerReply(state.messages);
+    if (connection.mode === 'worker') {
+      replyObj = await requestWorkerReply(state.messages, connection.url);
+    } else if (connection.mode === 'localhost-session') {
+      const result = connection.proxy && connection.proxy.enabled
+        ? await requestLocalProxyReply(
+            state.messages,
+            connection.proxy.url,
+            { 'x-local-gemini-key': connection.key },
+            connection.model
+          )
+        : await requestDirectGeminiReply(state.messages, connection.key, connection.model);
+
+      if (result.ok) {
+        replyObj = { text: result.text, includeContactLink: false };
+      } else {
+        fallbackNote = buildLocalGeminiFailureNotice(result.reason);
+      }
+    } else if (connection.mode === 'localhost-env') {
+      const result = await requestLocalProxyReply(state.messages, connection.url);
+      if (result.ok) {
+        replyObj = { text: result.text, includeContactLink: false };
+      } else {
+        fallbackNote = buildLocalGeminiFailureNotice(result.reason);
+      }
     }
 
     if (!replyObj) {
@@ -567,7 +886,8 @@
 
     state.messages.push({ role: 'assistant', content: replyObj.text });
     createMessageBubble('assistant', replyObj.text, {
-      includeContactLink: Boolean(replyObj.includeContactLink)
+      includeContactLink: Boolean(replyObj.includeContactLink),
+      fallbackNote
     });
 
     state.isBusy = false;
@@ -605,16 +925,105 @@
     if (type === 'ok') workerStatusEl.classList.add('iamigo-modal-status--ok');
   }
 
+  function syncModalEnvironmentVisibility() {
+    if (!modalTabsEl || !panelLocalhostEl || !footerLocalhostEl) return;
+
+    if (!isLocalhost) {
+      modalTabsEl.hidden = true;
+      panelLocalhostEl.hidden = true;
+      panelLocalhostEl.setAttribute('aria-hidden', 'true');
+      footerLocalhostEl.hidden = true;
+      if (panelWorkerEl) {
+        panelWorkerEl.hidden = false;
+        panelWorkerEl.removeAttribute('aria-hidden');
+      }
+      if (footerWorkerEl) footerWorkerEl.hidden = false;
+      if (modalSubtitleEl) {
+        modalSubtitleEl.textContent = 'Opcional — para ativar o modo Gemini Flash Online';
+      }
+      return;
+    }
+
+    modalTabsEl.hidden = false;
+    panelLocalhostEl.removeAttribute('aria-hidden');
+    if (modalSubtitleEl) {
+      modalSubtitleEl.textContent = 'Teste rápido em localhost ou URL pública do Worker';
+    }
+  }
+
+  function setActiveModalTab(tabName) {
+    const resolvedTab = isLocalhost && tabName === 'localhost' ? 'localhost' : 'worker';
+    state.activeModalTab = resolvedTab;
+
+    const isLocalTab = resolvedTab === 'localhost';
+    if (tabLocalhostEl) {
+      tabLocalhostEl.setAttribute('aria-selected', isLocalTab ? 'true' : 'false');
+    }
+    if (tabWorkerEl) {
+      tabWorkerEl.setAttribute('aria-selected', isLocalTab ? 'false' : 'true');
+    }
+    if (panelLocalhostEl) panelLocalhostEl.hidden = !isLocalTab;
+    if (footerLocalhostEl) footerLocalhostEl.hidden = !isLocalTab;
+    if (panelWorkerEl) panelWorkerEl.hidden = isLocalTab;
+    if (footerWorkerEl) footerWorkerEl.hidden = isLocalTab;
+
+    if (isLocalTab) {
+      const proxy = getLocalProxyConfig();
+      if (proxy && proxy.hasEnvKey && !getLocalSessionApiKey() && !getActiveWorkerUrl()) {
+        setModalStatus('Chave .env detectada pelo dev-server.js! Já está pronta, ou cole outra chave abaixo.', 'ok');
+      } else {
+        setModalStatus('');
+      }
+    } else {
+      setModalStatus('');
+    }
+  }
+
+  function setLocalKeyVisibility(visible) {
+    if (!localApiKeyInputEl || !toggleLocalKeyBtnEl) return;
+    localApiKeyInputEl.type = visible ? 'text' : 'password';
+    toggleLocalKeyBtnEl.textContent = visible ? 'Ocultar' : 'Mostrar';
+    toggleLocalKeyBtnEl.setAttribute('aria-pressed', visible ? 'true' : 'false');
+    toggleLocalKeyBtnEl.setAttribute('aria-label', visible ? 'Ocultar API Key' : 'Mostrar API Key');
+  }
+
   function openWorkerModal() {
     state.lastFocusedBeforeModal = document.activeElement;
+    syncModalEnvironmentVisibility();
     workerUrlInputEl.value = safeGetStorage(STORAGE_KEY_WORKER) || config.workerUrl || '';
-    setModalStatus('');
-    modalBackdropEl.hidden = false;
-    modalBackdropEl.setAttribute('aria-hidden', 'false');
-    workerUrlInputEl.focus();
+
+    if (isLocalhost) {
+      if (localApiKeyInputEl) localApiKeyInputEl.value = getLocalSessionApiKey();
+      setLocalKeyVisibility(false);
+      if (localModelInputEl) localModelInputEl.value = getLocalSessionModel();
+
+      if (localProxyHintEl) {
+        const proxy = getLocalProxyConfig();
+        localProxyHintEl.innerHTML = proxy
+          ? 'Proxy ativo via <code>dev-server.js</code> (<code>/api/chat</code>). Você também pode configurar um arquivo <code>.env</code>.'
+          : 'Sem <code>dev-server.js</code>: a chamada vai direto para a API do Gemini usando a chave desta aba.';
+      }
+
+      const initialTab = getActiveWorkerUrl() ? 'worker' : 'localhost';
+      setActiveModalTab(initialTab);
+      modalBackdropEl.hidden = false;
+      modalBackdropEl.setAttribute('aria-hidden', 'false');
+
+      if (initialTab === 'localhost' && localApiKeyInputEl) {
+        localApiKeyInputEl.focus();
+      } else {
+        workerUrlInputEl.focus();
+      }
+    } else {
+      setActiveModalTab('worker');
+      modalBackdropEl.hidden = false;
+      modalBackdropEl.setAttribute('aria-hidden', 'false');
+      workerUrlInputEl.focus();
+    }
   }
 
   function closeWorkerModal() {
+    setLocalKeyVisibility(false);
     modalBackdropEl.hidden = true;
     modalBackdropEl.setAttribute('aria-hidden', 'true');
     if (state.lastFocusedBeforeModal && typeof state.lastFocusedBeforeModal.focus === 'function') {
@@ -641,6 +1050,56 @@
       return { valid: true, url: parsed.toString().replace(/\/+$/, '') };
     } catch {
       return { valid: false, error: 'URL inválida. Exemplo esperado: https://iamigo-api.seuuser.workers.dev' };
+    }
+  }
+
+  async function saveAndTestLocalKey() {
+    if (!isLocalhost || !localApiKeyInputEl) return;
+
+    const rawKey = localApiKeyInputEl.value.trim();
+    const rawModel = (localModelInputEl ? localModelInputEl.value.trim() : '') || DEFAULT_LOCAL_MODEL;
+
+    if (!rawKey) {
+      setModalStatus('Cole sua API Key do Gemini (AIza...) para testar e salvar nesta aba.', 'error');
+      localApiKeyInputEl.focus();
+      return;
+    }
+
+    setLocalSessionApiKey(rawKey);
+    setLocalSessionModel(rawModel);
+    if (localModelInputEl) localModelInputEl.value = rawModel;
+    updateModeBadge();
+
+    setModalStatus('Testando conexão com a API do Gemini...');
+
+    const proxy = getLocalProxyConfig();
+    const testHistory = [{ role: 'user', content: 'Responda apenas: ok' }];
+    const result = proxy && proxy.enabled
+      ? await requestLocalProxyReply(
+          testHistory,
+          proxy.url,
+          { 'x-local-gemini-key': rawKey },
+          rawModel
+        )
+      : await requestDirectGeminiReply(testHistory, rawKey, rawModel);
+
+    if (result.ok) {
+      if (getActiveWorkerUrl()) {
+        setModalStatus('Chave validada e salva nesta aba! Obs.: há uma URL de Worker salva na outra aba com prioridade.', 'ok');
+      } else {
+        setModalStatus('Chave validada e salva nesta aba! Modo Gemini Flash (Localhost) ativo.', 'ok');
+      }
+      return;
+    }
+
+    if (result.reason === 'auth') {
+      setModalStatus('Chave salva nesta aba, mas o Gemini recusou a autenticação. Confira a API Key e o modelo.', 'error');
+    } else if (result.reason === 'rate-limit') {
+      setModalStatus('Chave salva nesta aba! O Gemini retornou limite temporário (429) agora; se precisar, o chat cai no Modo Amigo Local.', 'ok');
+    } else if (result.reason === 'network') {
+      setModalStatus('Chave salva nesta aba, mas não foi possível alcançar a API agora (rede). O chat tentará ao enviar ou usará o Modo Amigo Local.', 'error');
+    } else {
+      setModalStatus('Chave salva nesta aba, mas a resposta de teste falhou. Confira o nome do modelo ou tente enviar uma mensagem.', 'error');
     }
   }
 
@@ -704,6 +1163,54 @@
     openModalBtnEl.addEventListener('click', openWorkerModal);
     closeModalBtnEl.addEventListener('click', closeWorkerModal);
 
+    if (tabLocalhostEl) {
+      tabLocalhostEl.addEventListener('click', () => setActiveModalTab('localhost'));
+    }
+    if (tabWorkerEl) {
+      tabWorkerEl.addEventListener('click', () => setActiveModalTab('worker'));
+    }
+    if (modalTabsEl) {
+      modalTabsEl.addEventListener('keydown', (event) => {
+        if (!isLocalhost) return;
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+          event.preventDefault();
+          const nextTab = state.activeModalTab === 'localhost' ? 'worker' : 'localhost';
+          setActiveModalTab(nextTab);
+          if (nextTab === 'localhost' && tabLocalhostEl) tabLocalhostEl.focus();
+          if (nextTab === 'worker' && tabWorkerEl) tabWorkerEl.focus();
+        }
+      });
+    }
+
+    if (toggleLocalKeyBtnEl && localApiKeyInputEl) {
+      toggleLocalKeyBtnEl.addEventListener('click', () => {
+        const currentlyHidden = localApiKeyInputEl.type === 'password';
+        setLocalKeyVisibility(currentlyHidden);
+      });
+    }
+
+    if (saveLocalKeyBtnEl) {
+      saveLocalKeyBtnEl.addEventListener('click', saveAndTestLocalKey);
+    }
+
+    if (clearLocalKeyBtnEl) {
+      clearLocalKeyBtnEl.addEventListener('click', () => {
+        if (!isLocalhost) return;
+        if (localApiKeyInputEl) localApiKeyInputEl.value = '';
+        setLocalKeyVisibility(false);
+        setLocalSessionApiKey('');
+        setLocalSessionModel('');
+        if (localModelInputEl) localModelInputEl.value = DEFAULT_LOCAL_MODEL;
+        updateModeBadge();
+        const connection = getActiveConnection();
+        if (connection.mode === 'localhost-env') {
+          setModalStatus('Chave desta aba removida. Usando chave do .env via dev-server.js.', 'ok');
+        } else {
+          setModalStatus('Chave removida desta aba.', 'ok');
+        }
+      });
+    }
+
     modalBackdropEl.addEventListener('click', (event) => {
       if (event.target === modalBackdropEl) {
         closeWorkerModal();
@@ -728,7 +1235,12 @@
       if (check.url) {
         setModalStatus('URL salva! Modo Gemini Flash Online ativado.', 'ok');
       } else {
-        setModalStatus('Modo Amigo Local ativado.', 'ok');
+        const connection = getActiveConnection();
+        if (connection.mode === 'localhost-session' || connection.mode === 'localhost-env') {
+          setModalStatus('URL do Worker limpa. Modo localhost ativo.', 'ok');
+        } else {
+          setModalStatus('Modo Amigo Local ativado.', 'ok');
+        }
       }
     });
 
@@ -736,7 +1248,12 @@
       workerUrlInputEl.value = '';
       safeSetStorage(STORAGE_KEY_WORKER, '');
       updateModeBadge();
-      setModalStatus('Voltou para o Modo Amigo Local.', 'ok');
+      const connection = getActiveConnection();
+      if (connection.mode === 'localhost-session' || connection.mode === 'localhost-env') {
+        setModalStatus('URL do Worker removida. Modo localhost ativo.', 'ok');
+      } else {
+        setModalStatus('Voltou para o Modo Amigo Local.', 'ok');
+      }
     });
 
     testWorkerBtnEl.addEventListener('click', testWorkerHealth);
@@ -746,6 +1263,7 @@
     if (brandNameEl) brandNameEl.textContent = config.brandName;
     if (brandTaglineEl) brandTaglineEl.textContent = config.tagline;
 
+    syncModalEnvironmentVisibility();
     updateModeBadge();
     bindEvents();
     resetConversation();
