@@ -4,15 +4,21 @@
  *
  * Variáveis esperadas no ambiente do Worker (Cloudflare Dashboard):
  * - Secret (obrigatório): GROQ_API_KEY (ou fallback GEMINI_API_KEY)
- * - Variable (opcional):  GROQ_MODEL (padrão: "llama-3.3-70b-versatile")
+ * - Variable (opcional):  GROQ_MODEL (padrão: "openai/gpt-oss-120b")
  * - Variable (opcional):  AI_MODEL (alternativa genérica para o modelo padrão)
  * - Variable (opcional):  GEMINI_MODEL (padrão se usar fallback Gemini: "gemini-3.8-flash")
  * - Variable (opcional):  ALLOWED_ORIGINS (lista extra separada por vírgula)
  */
 
-const DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
+const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
+const FALLBACK_GROQ_MODELS = [
+  "openai/gpt-oss-120b",
+  "openai/gpt-oss-20b",
+  "llama-3.1-8b-instant",
+];
 const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
 const GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
+const GROQ_MODELS_ENDPOINT = "https://api.groq.com/openai/v1/models";
 const MAX_HISTORY_MESSAGES = 16;
 const MAX_MESSAGE_CHARS = 2000;
 
@@ -248,52 +254,153 @@ export default {
     }
 
     const isGroq = provider === "groq";
-    const endpoint = isGroq
-      ? GROQ_ENDPOINT
-      : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
-    const headers = isGroq
-      ? {
-          "Authorization": `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-          "Accept": "application/json",
-          "User-Agent": "IAmigo-Worker/1.0 (+https://www.andrecarvalhodev.com.br)",
-        }
-      : {
-          "Content-Type": "application/json",
-          "Accept": "application/json",
-          "x-goog-api-key": apiKey,
-        };
+    if (!isGroq) {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      let upstreamResponse;
+      try {
+        upstreamResponse = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "x-goog-api-key": apiKey,
+          },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+            contents: toGeminiContents(normalizedMessages),
+            generationConfig: { temperature: 0.8, maxOutputTokens: 900 },
+          }),
+        });
+      } catch {
+        return jsonResponse(
+          { error: "Não consegui falar com o serviço de IA agora. Tente novamente em instantes." },
+          502,
+          corsHeaders
+        );
+      }
 
-    const payload = isGroq
-      ? {
-          model,
+      if (upstreamResponse.status === 429) {
+        return jsonResponse(
+          {
+            reply: "Ops! Muita gente batendo papo comigo ao mesmo tempo no plano gratuito agora. Tenta de novo em alguns segundinhos?",
+            rateLimited: true,
+            provider,
+            model,
+          },
+          429,
+          corsHeaders
+        );
+      }
+
+      if (!upstreamResponse.ok) {
+        return jsonResponse(
+          {
+            error: "Falha temporária ao gerar resposta na API de IA.",
+            upstreamStatus: upstreamResponse.status,
+          },
+          502,
+          corsHeaders
+        );
+      }
+
+      const data = await upstreamResponse.json().catch(() => null);
+      const reply = extractGeminiReply(data);
+      if (!reply) {
+        return jsonResponse(
+          { error: "Não consegui montar uma resposta para essa mensagem. Pode tentar reformular?" },
+          502,
+          corsHeaders
+        );
+      }
+      return jsonResponse({ reply, provider, model }, 200, corsHeaders);
+    }
+
+    const groqHeaders = {
+      "Authorization": `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      "Accept": "application/json",
+      "User-Agent": "IAmigo-Worker/1.0 (+https://www.andrecarvalhodev.com.br)",
+    };
+
+    const callGroqChat = async (targetModel) => {
+      return fetch(GROQ_ENDPOINT, {
+        method: "POST",
+        headers: groqHeaders,
+        body: JSON.stringify({
+          model: targetModel,
           messages: [
             { role: "system", content: SYSTEM_PROMPT },
             ...normalizedMessages,
           ],
           temperature: 0.75,
-          max_tokens: 700,
-        }
-      : {
-          systemInstruction: {
-            parts: [{ text: SYSTEM_PROMPT }],
-          },
-          contents: toGeminiContents(normalizedMessages),
-          generationConfig: {
-            temperature: 0.8,
-            maxOutputTokens: 700,
-          },
-        };
-
-    let upstreamResponse;
-    try {
-      upstreamResponse = await fetch(endpoint, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(payload),
+          max_tokens: 1024,
+        }),
       });
-    } catch {
+    };
+
+    const candidates = Array.from(new Set([model, ...FALLBACK_GROQ_MODELS]));
+    let activeModel = model;
+    let upstreamResponse = null;
+    let lastErrData = null;
+
+    for (let i = 0; i < candidates.length; i++) {
+      activeModel = candidates[i];
+      try {
+        upstreamResponse = await callGroqChat(activeModel);
+      } catch {
+        return jsonResponse(
+          { error: "Não consegui falar com o serviço de IA agora. Tente novamente em instantes." },
+          502,
+          corsHeaders
+        );
+      }
+
+      if (upstreamResponse.ok || upstreamResponse.status === 429) {
+        break;
+      }
+
+      lastErrData = await upstreamResponse.json().catch(() => null);
+      const code = lastErrData && lastErrData.error && typeof lastErrData.error.code === "string"
+        ? lastErrData.error.code
+        : "";
+      const isModelMissing = upstreamResponse.status === 404 || code === "model_not_found";
+      if (!isModelMissing) {
+        break;
+      }
+    }
+
+    if (
+      upstreamResponse &&
+      !upstreamResponse.ok &&
+      (upstreamResponse.status === 404 ||
+        (lastErrData && lastErrData.error && lastErrData.error.code === "model_not_found"))
+    ) {
+      try {
+        const listRes = await fetch(GROQ_MODELS_ENDPOINT, {
+          method: "GET",
+          headers: groqHeaders,
+        });
+        if (listRes.ok) {
+          const listJson = await listRes.json().catch(() => null);
+          const available = Array.isArray(listJson?.data)
+            ? listJson.data
+                .map((m) => (m && typeof m.id === "string" ? m.id : ""))
+                .filter((id) => id && !/(whisper|guard|tts|playai|prompt-guard|orpheus|safeguard)/i.test(id))
+            : [];
+          const discovered = available.find((id) => !candidates.includes(id)) || available[0];
+          if (discovered) {
+            activeModel = discovered;
+            upstreamResponse = await callGroqChat(activeModel);
+            lastErrData = upstreamResponse.ok ? null : await upstreamResponse.json().catch(() => null);
+          }
+        }
+      } catch {
+        // segue para tratamento padrão de erro abaixo
+      }
+    }
+
+    if (!upstreamResponse) {
       return jsonResponse(
         { error: "Não consegui falar com o serviço de IA agora. Tente novamente em instantes." },
         502,
@@ -307,7 +414,7 @@ export default {
           reply: "Ops! Muita gente batendo papo comigo ao mesmo tempo no plano gratuito agora. Tenta de novo em alguns segundinhos?",
           rateLimited: true,
           provider,
-          model,
+          model: activeModel,
         },
         429,
         corsHeaders
@@ -315,7 +422,7 @@ export default {
     }
 
     if (!upstreamResponse.ok) {
-      const errData = await upstreamResponse.json().catch(() => null);
+      const errData = lastErrData || (await upstreamResponse.json().catch(() => null));
       const upstreamCode = errData && errData.error && typeof errData.error.code === "string"
         ? errData.error.code
         : "";
@@ -351,7 +458,7 @@ export default {
       );
     }
 
-    const reply = isGroq ? extractGroqReply(data) : extractGeminiReply(data);
+    const reply = extractGroqReply(data);
     if (!reply) {
       return jsonResponse(
         { error: "Não consegui montar uma resposta para essa mensagem. Pode tentar reformular?" },
@@ -360,6 +467,6 @@ export default {
       );
     }
 
-    return jsonResponse({ reply, provider, model }, 200, corsHeaders);
+    return jsonResponse({ reply, provider, model: activeModel }, 200, corsHeaders);
   },
 };

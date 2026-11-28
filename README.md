@@ -11,7 +11,7 @@ Assistente conversacional leve, acolhedora e direta ao ponto: ela já abre diret
 ### Passo 0 — Pegue sua API Key grátis da Groq (`gsk_...`)
 1. Acesse [`https://console.groq.com/keys`](https://console.groq.com/keys) e faça login.
 2. Clique em **Create API Key**, dê um nome (ex.: `i-amigo`) e copie a chave (`gsk_...`).
-   *(O modelo padrão usado é o `llama-3.3-70b-versatile`, rápido e gratuito no Free Tier da Groq.)*
+   *(O modelo padrão usado é o `openai/gpt-oss-120b`, rápido e gratuito no Free Tier da Groq, com fallback automático para `openai/gpt-oss-20b` / `llama-3.1-8b-instant`.)*
 
 ### Forma 1 — Direto pela interface (sem criar `.env`)
 1. Rode `node dev-server.js` (ou dê **2 cliques** em [`iniciar-local.bat`](./iniciar-local.bat) no Windows).
@@ -66,14 +66,14 @@ Assistente conversacional leve, acolhedora e direta ao ponto: ela já abre diret
    - Em **Type**, selecione **Secret** (obrigatório para não expor a chave!).
    - Em **Variable name**, digite `GROQ_API_KEY`.
    - Em **Value**, cole a API Key `gsk_...` gerada na Groq e clique em **Deploy / Save**.
-7. *(Opcional)* Se quiser trocar o modelo padrão (`llama-3.3-70b-versatile`) ou liberar outro domínio no CORS, adicione variáveis do tipo **Text** chamadas `GROQ_MODEL` (ex.: `llama-3.1-8b-instant` para cota ainda maior) ou `ALLOWED_ORIGINS` (separadas por vírgula). *(O Worker também aceita fallback `GEMINI_API_KEY` caso não exista `GROQ_API_KEY`.)*
+7. *(Opcional)* Se quiser trocar o modelo padrão (`openai/gpt-oss-120b`) ou liberar outro domínio no CORS, adicione variáveis do tipo **Text** chamadas `GROQ_MODEL` (ex.: `openai/gpt-oss-20b` ou `llama-3.1-8b-instant`) ou `ALLOWED_ORIGINS` (separadas por vírgula). *(O Worker também aceita fallback `GEMINI_API_KEY` caso não exista `GROQ_API_KEY`.)*
 8. Teste se o Worker responde abrindo `https://iamigo-api.<seu-subdominio>.workers.dev/health` no navegador — deve retornar:
    ```json
    {
      "ok": true,
      "service": "i-amigo-worker",
      "provider": "groq",
-     "defaultModel": "llama-3.3-70b-versatile"
+     "defaultModel": "openai/gpt-oss-120b"
    }
    ```
 
@@ -109,7 +109,7 @@ Pronto! Ao abrir o site publicado, o selo no topo mudará para **IA Online (Work
     "ok": true,
     "service": "i-amigo-worker",
     "provider": "groq",
-    "defaultModel": "llama-3.3-70b-versatile"
+    "defaultModel": "openai/gpt-oss-120b"
   }
   ```
 - `POST /` ou `POST /chat`
@@ -127,7 +127,7 @@ Pronto! Ao abrir o site publicado, o selo no topo mudará para **IA Online (Work
     {
       "reply": "Oi! Tudo ótimo por aqui...",
       "provider": "groq",
-      "model": "llama-3.3-70b-versatile"
+      "model": "openai/gpt-oss-120b"
     }
     ```
   - Response `429 Too Many Requests` (quando o Free Tier atingir limite temporário):
@@ -136,6 +136,6 @@ Pronto! Ao abrir o site publicado, o selo no topo mudará para **IA Online (Work
       "reply": "...",
       "rateLimited": true,
       "provider": "groq",
-      "model": "llama-3.3-70b-versatile"
+      "model": "openai/gpt-oss-120b"
     }
     ```

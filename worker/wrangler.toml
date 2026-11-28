@@ -9,9 +9,9 @@ compatibility_date = "2026-11-01"
 
 [vars]
 # Modelo padrão no Free Tier da Groq.
-# Caso queira uma cota ainda maior de requisições/tokens por minuto, você pode trocar
-# para "llama-3.1-8b-instant" aqui ou diretamente nas variáveis do Cloudflare Dashboard.
-GROQ_MODEL = "llama-3.3-70b-versatile"
+# Substituiu o antigo llama-3.3-70b-versatile (descontinuado em ago/2026).
+# Alternativas: "openai/gpt-oss-20b" ou "llama-3.1-8b-instant".
+GROQ_MODEL = "openai/gpt-oss-120b"
 
 # Opcional: adicione outros domínios permitidos no CORS separados por vírgula.
 # ALLOWED_ORIGINS = "https://meu-outro-site.com"

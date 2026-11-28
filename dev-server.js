@@ -16,7 +16,7 @@ const path = require('path');
 
 const DEFAULT_PORT = 4321;
 const DEFAULT_HOST = '127.0.0.1';
-const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
+const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-120b';
 const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
 const DEFAULT_MODEL = DEFAULT_GROQ_MODEL;
 const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';

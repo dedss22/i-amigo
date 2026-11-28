@@ -6,7 +6,7 @@
   const STORAGE_KEY_LOCAL_MODEL = 'iamigo_local_api_model';
   const LEGACY_STORAGE_KEY_LOCAL_KEY = 'iamigo_local_gemini_key';
   const LEGACY_STORAGE_KEY_LOCAL_MODEL = 'iamigo_local_gemini_model';
-  const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
+  const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-120b';
   const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
   const DEFAULT_LOCAL_MODEL = DEFAULT_GROQ_MODEL;
 
