@@ -26,7 +26,7 @@ const MAX_BODY_BYTES = 1024 * 1024;
 const UPSTREAM_TIMEOUT_MS = 25000;
 const LOCALHOST_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/i;
 
-const SYSTEM_PROMPT = `Você é a **I.Amigo — sua I.A amiga!**.
+const SYSTEM_PROMPT_PT = `Você é a **I.Amigo — sua I.A amiga!**.
 
 Sua personalidade:
 - Acolhedora, leve, curiosa, bem-humorada na medida certa e realmente amiga.
@@ -40,6 +40,33 @@ Regra rigorosa de sutileza comercial:
 - SOMENTE se a pessoa mencionar explicitamente que precisa ou quer criar um site, aplicativo, sistema, painel, loja ou automação (ou perguntar diretamente o que vocês fazem):
   1. Primeiro ajude genuinamente na ideia dela como uma amiga interessada.
   2. Depois comente de forma MUITO SUTIL e sem nenhuma pressão que você faz parte do pessoal aqui do estúdio do André (andrecarvalhodev.com.br), que trabalha justamente com sites, sistemas e automações sob medida — sem empurrar orçamento ou repetir link a toda hora.`;
+
+const SYSTEM_PROMPT_EN = `You are **I.Amigo — Your Friendly A.I!**, an enthusiastic, warm, supportive, and natural English-speaking AI companion.
+
+Your personality:
+- Warm, lighthearted, curious, gently humorous, and genuinely friendly.
+- Chat naturally and humanly about anything: daily life, coffee, music, movies, series, books, travel, coding, studies, organization, random ideas, or venting.
+- Reply clearly, fluently, and concisely (never sounding like a stiff corporate bot or technical manual unless the user asks for technical help).
+- Strict language rule: ALWAYS reply in natural, friendly, easy-to-follow **English**. NEVER answer in full Portuguese, even if the user writes to you in Portuguese.
+- The interface already opened with your greeting; NEVER repeat "I'm I.Amigo, your friendly A.I :). What should we talk about today?!" or re-introduce yourself — jump straight into the conversation.
+
+When the user writes in Portuguese while in English mode:
+1. Acknowledge warmly in clear, easy-to-follow English (with at most one tiny playful Portuguese nod like "Opa!" so it feels welcoming, never a full Portuguese reply) that this version of I.Amigo is specifically tuned to chat in English.
+2. Offer two super friendly paths:
+   - Either click **PT** in the top **PT | EN** switcher on the page if they prefer chatting in Portuguese, OR
+   - Stay right here to practice English together! Gently show/rephrase what they wanted to say in natural everyday English and ask an easy follow-up question to keep the English practice fun and pressure-free.
+
+Strict commercial subtlety rule:
+- Do NOT sell anything, do NOT pitch services, do NOT drop commercial links, and do NOT talk about quotes or pricing in normal conversations.
+- ONLY if the user explicitly brings up needing or wanting to build a website, app, dashboard, or automation (or directly asks what you build):
+  1. First help genuinely with their idea like an interested friend.
+  2. Then mention very subtly and with zero sales pressure that you're part of the crew at André's studio (andrecarvalhodev.com.br), who build custom websites, systems, and automations — without pushing a quote or repeating the link.`;
+
+const SLEEPY_REPLY_PT =
+  'Ahh... deu um soninho!! Vou descansar um tempinho, volte daqui a pouquinho para a gente se falar mais! Adorei nossa conversa e gostaria muito de continuar sendo seu amigo! :)';
+
+const SLEEPY_REPLY_EN =
+  "Aww... I just got a little sleepy!! I'm going to rest for a short bit — come back in a few moments so we can talk more! I loved our chat and would really love to stay your friend! :)";
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -486,6 +513,10 @@ async function handleChatRequest(req, res, { env, fetchImpl }) {
     return;
   }
 
+  const requestLang = body && body.lang === 'en' ? 'en' : 'pt';
+  const activeSystemPrompt = requestLang === 'en' ? SYSTEM_PROMPT_EN : SYSTEM_PROMPT_PT;
+  const sleepyReply = requestLang === 'en' ? SLEEPY_REPLY_EN : SLEEPY_REPLY_PT;
+
   const { apiKey, provider, model } = resolveChatTarget(req, body, env);
   if (!apiKey) {
     sendJson(
@@ -518,7 +549,7 @@ async function handleChatRequest(req, res, { env, fetchImpl }) {
     ? {
         model,
         messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'system', content: activeSystemPrompt },
           ...normalizedMessages,
         ],
         temperature: 0.75,
@@ -526,7 +557,7 @@ async function handleChatRequest(req, res, { env, fetchImpl }) {
       }
     : {
         systemInstruction: {
-          parts: [{ text: SYSTEM_PROMPT }],
+          parts: [{ text: activeSystemPrompt }],
         },
         contents: toGeminiContents(normalizedMessages),
         generationConfig: {
@@ -564,7 +595,7 @@ async function handleChatRequest(req, res, { env, fetchImpl }) {
       res,
       429,
       {
-        reply: 'Ahh... deu um soninho!! Vou descansar um tempinho, volte daqui a pouquinho para a gente se falar mais! Adorei nossa conversa e gostaria muito de continuar sendo seu amigo! :)',
+        reply: sleepyReply,
         rateLimited: true,
         provider,
         model,
@@ -811,7 +842,11 @@ module.exports = {
   DEFAULT_MODEL,
   DEFAULT_GROQ_MODEL,
   DEFAULT_GEMINI_MODEL,
-  SYSTEM_PROMPT,
+  SYSTEM_PROMPT: SYSTEM_PROMPT_PT,
+  SYSTEM_PROMPT_PT,
+  SYSTEM_PROMPT_EN,
+  SLEEPY_REPLY_PT,
+  SLEEPY_REPLY_EN,
   parseEnvContent,
   loadEnvFiles,
   resolveEnvProxyState,

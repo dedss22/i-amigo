@@ -9,12 +9,13 @@
   const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-120b';
   const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
   const DEFAULT_LOCAL_MODEL = DEFAULT_GROQ_MODEL;
-  const SLEEPY_RATE_LIMIT_REPLY = 'Ahh... deu um soninho!! Vou descansar um tempinho, volte daqui a pouquinho para a gente se falar mais! Adorei nossa conversa e gostaria muito de continuar sendo seu amigo! :)';
+  const SLEEPY_RATE_LIMIT_REPLY_PT = 'Ahh... deu um soninho!! Vou descansar um tempinho, volte daqui a pouquinho para a gente se falar mais! Adorei nossa conversa e gostaria muito de continuar sendo seu amigo! :)';
+  const SLEEPY_RATE_LIMIT_REPLY_EN = "Aww... I just got a little sleepy!! I'm going to rest for a short bit — come back in a few moments so we can talk more! I loved our chat and would really love to stay your friend! :)";
 
   const isLocalhost = typeof window !== 'undefined' &&
     /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname);
 
-  const IAMIGO_SYSTEM_PROMPT = `Você é a **I.Amigo — sua I.A amiga!**.
+  const IAMIGO_SYSTEM_PROMPT_PT = `Você é a **I.Amigo — sua I.A amiga!**.
 
 Sua personalidade:
 - Acolhedora, leve, curiosa, bem-humorada na medida certa e realmente amiga.
@@ -29,13 +30,35 @@ Regra rigorosa de sutileza comercial:
   1. Primeiro ajude genuinamente na ideia dela como uma amiga interessada.
   2. Depois comente de forma MUITO SUTIL e sem nenhuma pressão que você faz parte do pessoal aqui do estúdio do André (andrecarvalhodev.com.br), que trabalha justamente com sites, sistemas e automações sob medida — sem empurrar orçamento ou repetir link a toda hora.`;
 
+  const IAMIGO_SYSTEM_PROMPT_EN = `You are **I.Amigo — Your Friendly A.I!**, an enthusiastic, warm, supportive, and natural English-speaking AI companion.
+
+Your personality:
+- Warm, lighthearted, curious, gently humorous, and genuinely friendly.
+- Chat naturally and humanly about anything: daily life, coffee, music, movies, series, books, travel, coding, studies, organization, random ideas, or venting.
+- Reply clearly, fluently, and concisely (never sounding like a stiff corporate bot or technical manual unless the user asks for technical help).
+- Strict language rule: ALWAYS reply in natural, friendly, easy-to-follow **English**. NEVER answer in full Portuguese, even if the user writes to you in Portuguese.
+- The interface already opened with your greeting; NEVER repeat "I'm I.Amigo, your friendly A.I :). What should we talk about today?!" or re-introduce yourself — jump straight into the conversation.
+
+When the user writes in Portuguese while in English mode:
+1. Acknowledge warmly in clear, easy-to-follow English (with at most one tiny playful Portuguese nod like "Opa!" so it feels welcoming, never a full Portuguese reply) that this version of I.Amigo is specifically tuned to chat in English.
+2. Offer two super friendly paths:
+   - Either click **PT** in the top **PT | EN** switcher on the page if they prefer chatting in Portuguese, OR
+   - Stay right here to practice English together! Gently show/rephrase what they wanted to say in natural everyday English and ask an easy follow-up question to keep the English practice fun and pressure-free.
+
+Strict commercial subtlety rule:
+- Do NOT sell anything, do NOT pitch services, do NOT drop commercial links, and do NOT talk about quotes or pricing in normal conversations.
+- ONLY if the user explicitly brings up needing or wanting to build a website, app, dashboard, or automation (or directly asks what you build):
+  1. First help genuinely with their idea like an interested friend.
+  2. Then mention very subtly and with zero sales pressure that you're part of the crew at André's studio (andrecarvalhodev.com.br), who build custom websites, systems, and automations — without pushing a quote or repeating the link.`;
+
   const DEFAULT_CONFIG = {
     workerUrl: '',
     brandName: 'I.Amigo',
     tagline: 'Sua I.A Amiga!',
     initialGreeting: 'Sou I.Amigo, sua I.A Amiga :). Vamos conversar sobre o que hoje?!',
     contactUrl: 'https://www.andrecarvalhodev.com.br/contact.html',
-    portfolioUrl: 'https://www.andrecarvalhodev.com.br'
+    portfolioUrl: 'https://www.andrecarvalhodev.com.br',
+    lang: 'pt'
   };
 
   const rawConfig = (typeof window !== 'undefined' && window.IAMIGO_CONFIG) || {};
@@ -45,7 +68,8 @@ Regra rigorosa de sutileza comercial:
     tagline: rawConfig.tagline || DEFAULT_CONFIG.tagline,
     initialGreeting: rawConfig.initialGreeting || DEFAULT_CONFIG.initialGreeting,
     contactUrl: rawConfig.contactUrl || DEFAULT_CONFIG.contactUrl,
-    portfolioUrl: rawConfig.portfolioUrl || DEFAULT_CONFIG.portfolioUrl
+    portfolioUrl: rawConfig.portfolioUrl || DEFAULT_CONFIG.portfolioUrl,
+    lang: rawConfig.lang === 'en' ? 'en' : DEFAULT_CONFIG.lang
   };
 
   // DOM References
@@ -84,6 +108,7 @@ Regra rigorosa de sutileza comercial:
 
   // Conversation State
   const state = {
+    lang: config.lang,
     messages: [],
     isBusy: false,
     hasUserInteracted: false,
@@ -96,6 +121,14 @@ Regra rigorosa de sutileza comercial:
       projectLinkShown: false
     }
   };
+
+  function getActiveSystemPrompt(lang = state.lang) {
+    return lang === 'en' ? IAMIGO_SYSTEM_PROMPT_EN : IAMIGO_SYSTEM_PROMPT_PT;
+  }
+
+  function getSleepyRateLimitReply(lang = state.lang) {
+    return lang === 'en' ? SLEEPY_RATE_LIMIT_REPLY_EN : SLEEPY_RATE_LIMIT_REPLY_PT;
+  }
 
   function safeGetStorage(key) {
     try {
@@ -670,7 +703,8 @@ Regra rigorosa de sutileza comercial:
         messages: history.slice(-16).map((msg) => ({
           role: msg.role,
           content: msg.content
-        }))
+        })),
+        lang: state.lang
       };
 
       const response = await fetch(workerUrl, {
@@ -688,7 +722,7 @@ Regra rigorosa de sutileza comercial:
 
       if (response.status === 429 || data?.rateLimited) {
         return {
-          text: (data && typeof data.reply === 'string' && data.reply.trim()) || SLEEPY_RATE_LIMIT_REPLY,
+          text: (data && typeof data.reply === 'string' && data.reply.trim()) || getSleepyRateLimitReply(),
           includeContactLink: false,
           rateLimited: true
         };
@@ -767,7 +801,7 @@ Regra rigorosa de sutileza comercial:
     return `A API do ${providerLabel} retornou uma falha temporária agora. Segui no Modo Amigo Local pra não interromper a conversa:`;
   }
 
-  function normalizeGroqMessages(history) {
+  function normalizeGroqMessages(history, lang = state.lang) {
     const recent = Array.isArray(history) ? history.slice(-16) : [];
     const normalized = [];
 
@@ -780,7 +814,7 @@ Regra rigorosa de sutileza comercial:
     }
 
     return [
-      { role: 'system', content: IAMIGO_SYSTEM_PROMPT },
+      { role: 'system', content: getActiveSystemPrompt(lang) },
       ...normalized
     ];
   }
@@ -796,7 +830,8 @@ Regra rigorosa de sutileza comercial:
         messages: history.slice(-16).map((msg) => ({
           role: msg.role,
           content: msg.content
-        }))
+        })),
+        lang: options.lang === 'en' ? 'en' : state.lang
       };
       if (options.model) {
         payload.model = options.model;
@@ -903,7 +938,7 @@ Regra rigorosa de sutileza comercial:
         },
         body: JSON.stringify({
           systemInstruction: {
-            parts: [{ text: IAMIGO_SYSTEM_PROMPT }]
+            parts: [{ text: getActiveSystemPrompt() }]
           },
           contents,
           generationConfig: {
@@ -983,7 +1018,7 @@ Regra rigorosa de sutileza comercial:
       if (result.ok) {
         replyObj = { text: result.text, includeContactLink: false };
       } else if (result.reason === 'rate-limit') {
-        replyObj = { text: SLEEPY_RATE_LIMIT_REPLY, includeContactLink: false };
+        replyObj = { text: getSleepyRateLimitReply(), includeContactLink: false };
       } else {
         fallbackNote = buildLocalApiFailureNotice(result.reason, connection.provider);
       }
@@ -997,7 +1032,7 @@ Regra rigorosa de sutileza comercial:
       if (result.ok) {
         replyObj = { text: result.text, includeContactLink: false };
       } else if (result.reason === 'rate-limit') {
-        replyObj = { text: SLEEPY_RATE_LIMIT_REPLY, includeContactLink: false };
+        replyObj = { text: getSleepyRateLimitReply(), includeContactLink: false };
       } else {
         fallbackNote = buildLocalApiFailureNotice(result.reason, connection.provider);
       }

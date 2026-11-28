@@ -118,10 +118,11 @@ Pronto! Ao abrir o site publicado, o selo no topo mudará para **IA Online (Work
     {
       "messages": [
         { "role": "user", "text": "Oi! Tudo bem?" }
-      ]
+      ],
+      "lang": "pt"
     }
     ```
-    *(Aceita `role`: `"user"`, `"assistant"` ou `"model"`, e texto no campo `text` ou `content`.)*
+    *(Aceita `role`: `"user"`, `"assistant"` ou `"model"`, e texto no campo `text` ou `content`. O campo opcional `lang` aceita `"pt"` (padrão) ou `"en"` para ativar a persona dedicada exclusivamente ao inglês, inclusive na mensagem de limite `429`.)*
   - Response `200 OK`:
     ```json
     {
