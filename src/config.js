@@ -11,7 +11,7 @@
  *   (ou usa o proxy local do `dev-server.js` / aba Teste rápido em localhost).
  */
 window.IAMIGO_CONFIG = {
-  workerUrl: "",
+  workerUrl: "https://i-amigo.andrebalbino2.workers.dev",
   brandName: "I.Amigo",
   tagline: "Sua I.A Amiga!",
   initialGreeting: "Sou I.Amigo, sua I.A Amiga :). Vamos conversar sobre o que hoje?!",

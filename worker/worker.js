@@ -85,9 +85,13 @@ function getEnvString(env, key) {
   return env && typeof env[key] === "string" ? env[key].trim() : "";
 }
 
+function sanitizeApiKey(value) {
+  return typeof value === "string" ? value.replace(/\s+/g, "") : "";
+}
+
 function resolveProviderConfig(env) {
-  const groqKey = getEnvString(env, "GROQ_API_KEY");
-  const geminiKey = getEnvString(env, "GEMINI_API_KEY");
+  const groqKey = sanitizeApiKey(getEnvString(env, "GROQ_API_KEY"));
+  const geminiKey = sanitizeApiKey(getEnvString(env, "GEMINI_API_KEY"));
   const groqModel =
     getEnvString(env, "GROQ_MODEL") ||
     getEnvString(env, "AI_MODEL") ||
@@ -252,9 +256,12 @@ export default {
       ? {
           "Authorization": `Bearer ${apiKey}`,
           "Content-Type": "application/json",
+          "Accept": "application/json",
+          "User-Agent": "IAmigo-Worker/1.0 (+https://www.andrecarvalhodev.com.br)",
         }
       : {
           "Content-Type": "application/json",
+          "Accept": "application/json",
           "x-goog-api-key": apiKey,
         };
 
@@ -308,8 +315,26 @@ export default {
     }
 
     if (!upstreamResponse.ok) {
+      const errData = await upstreamResponse.json().catch(() => null);
+      const upstreamCode = errData && errData.error && typeof errData.error.code === "string"
+        ? errData.error.code
+        : "";
+      const upstreamMessage = errData && errData.error && typeof errData.error.message === "string"
+        ? errData.error.message
+        : "";
+      const isAuthFailure =
+        upstreamResponse.status === 401 ||
+        upstreamCode === "invalid_api_key";
+
       return jsonResponse(
-        { error: "Falha temporária ao gerar resposta na API de IA." },
+        {
+          error: isAuthFailure
+            ? "GROQ_API_KEY recusada (401). Confira se a Secret foi colada sem espaços extras e está ativa."
+            : "Falha temporária ao gerar resposta na API de IA.",
+          upstreamStatus: upstreamResponse.status,
+          upstreamCode: upstreamCode || undefined,
+          upstreamMessage: !isAuthFailure && upstreamMessage ? upstreamMessage.slice(0, 180) : undefined,
+        },
         502,
         corsHeaders
       );
