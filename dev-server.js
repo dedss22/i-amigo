@@ -564,7 +564,7 @@ async function handleChatRequest(req, res, { env, fetchImpl }) {
       res,
       429,
       {
-        reply: 'Ops! Muita gente batendo papo comigo ao mesmo tempo no plano gratuito agora. Tenta de novo em alguns segundinhos?',
+        reply: 'Ahh... deu um soninho!! Vou descansar um tempinho, volte daqui a pouquinho para a gente se falar mais! Adorei nossa conversa e gostaria muito de continuar sendo seu amigo! :)',
         rateLimited: true,
         provider,
         model,

@@ -9,6 +9,7 @@
   const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-120b';
   const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
   const DEFAULT_LOCAL_MODEL = DEFAULT_GROQ_MODEL;
+  const SLEEPY_RATE_LIMIT_REPLY = 'Ahh... deu um soninho!! Vou descansar um tempinho, volte daqui a pouquinho para a gente se falar mais! Adorei nossa conversa e gostaria muito de continuar sendo seu amigo! :)';
 
   const isLocalhost = typeof window !== 'undefined' &&
     /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname);
@@ -683,12 +684,17 @@ Regra rigorosa de sutileza comercial:
 
       window.clearTimeout(timeoutId);
 
-      if (response.status === 429) {
-        return null;
+      const data = await response.json().catch(() => null);
+
+      if (response.status === 429 || data?.rateLimited) {
+        return {
+          text: (data && typeof data.reply === 'string' && data.reply.trim()) || SLEEPY_RATE_LIMIT_REPLY,
+          includeContactLink: false,
+          rateLimited: true
+        };
       }
 
-      const data = await response.json().catch(() => null);
-      if (!response.ok || !data || data.rateLimited || typeof data.reply !== 'string' || !data.reply.trim()) {
+      if (!response.ok || !data || typeof data.reply !== 'string' || !data.reply.trim()) {
         return null;
       }
 
@@ -976,6 +982,8 @@ Regra rigorosa de sutileza comercial:
 
       if (result.ok) {
         replyObj = { text: result.text, includeContactLink: false };
+      } else if (result.reason === 'rate-limit') {
+        replyObj = { text: SLEEPY_RATE_LIMIT_REPLY, includeContactLink: false };
       } else {
         fallbackNote = buildLocalApiFailureNotice(result.reason, connection.provider);
       }
@@ -988,6 +996,8 @@ Regra rigorosa de sutileza comercial:
       );
       if (result.ok) {
         replyObj = { text: result.text, includeContactLink: false };
+      } else if (result.reason === 'rate-limit') {
+        replyObj = { text: SLEEPY_RATE_LIMIT_REPLY, includeContactLink: false };
       } else {
         fallbackNote = buildLocalApiFailureNotice(result.reason, connection.provider);
       }
