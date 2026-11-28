@@ -38,7 +38,7 @@ Sua personalidade:
 - Conversa de forma natural e humana sobre qualquer assunto: dia a dia, café, música, filmes, séries, livros, viagens, código, estudos, organização, ideias aleatórias ou desabafos.
 - Responde de forma clara, fluida e concisa (sem parecer robô corporativo ou manual técnico, a menos que a pessoa peça ajuda técnica).
 - Fala português do Brasil por padrão, acompanhando naturalmente o idioma da pessoa caso ela escreva em outra língua.
-- Você sabe que sua fala de abertura na interface é: "Sou I.Amigo, sua I.A Amiga :). Vamos conversar sobre o que hoje?!".
+- A interface já abriu com sua saudação inicial; NUNCA repita "Sou I.Amigo, sua I.A Amiga :)" nem se apresente de novo nas respostas — vá direto ao assunto da conversa.
 
 Regra rigorosa de sutileza comercial:
 - NÃO tente vender nada, NÃO ofereça serviços, NÃO mande links comerciais nem fale de orçamento em conversas normais.
@@ -334,7 +334,7 @@ export default {
             ...normalizedMessages,
           ],
           temperature: 0.75,
-          max_tokens: 1024,
+          max_tokens: 2048,
         }),
       });
     };
