@@ -3,12 +3,16 @@
  * ES Module sem dependências externas.
  *
  * Variáveis esperadas no ambiente do Worker (Cloudflare Dashboard):
- * - Secret (obrigatório): GEMINI_API_KEY
- * - Variable (opcional):  GEMINI_MODEL (padrão: "gemini-3.8-flash")
+ * - Secret (obrigatório): GROQ_API_KEY (ou fallback GEMINI_API_KEY)
+ * - Variable (opcional):  GROQ_MODEL (padrão: "llama-3.3-70b-versatile")
+ * - Variable (opcional):  AI_MODEL (alternativa genérica para o modelo padrão)
+ * - Variable (opcional):  GEMINI_MODEL (padrão se usar fallback Gemini: "gemini-3.8-flash")
  * - Variable (opcional):  ALLOWED_ORIGINS (lista extra separada por vírgula)
  */
 
-const DEFAULT_MODEL = "gemini-3.8-flash";
+const DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
+const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
+const GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
 const MAX_HISTORY_MESSAGES = 16;
 const MAX_MESSAGE_CHARS = 2000;
 
@@ -53,7 +57,7 @@ function isOriginAllowed(origin, env) {
 
 function buildCorsHeaders(origin, isAllowed) {
   const headers = {
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
     "Access-Control-Max-Age": "86400",
     "Vary": "Origin",
@@ -75,6 +79,36 @@ function jsonResponse(payload, status = 200, extraHeaders = {}) {
       ...extraHeaders,
     },
   });
+}
+
+function getEnvString(env, key) {
+  return env && typeof env[key] === "string" ? env[key].trim() : "";
+}
+
+function resolveProviderConfig(env) {
+  const groqKey = getEnvString(env, "GROQ_API_KEY");
+  const geminiKey = getEnvString(env, "GEMINI_API_KEY");
+  const groqModel =
+    getEnvString(env, "GROQ_MODEL") ||
+    getEnvString(env, "AI_MODEL") ||
+    DEFAULT_GROQ_MODEL;
+  const geminiModel =
+    getEnvString(env, "GEMINI_MODEL") ||
+    getEnvString(env, "AI_MODEL") ||
+    DEFAULT_GEMINI_MODEL;
+
+  if (groqKey) {
+    return { provider: "groq", apiKey: groqKey, model: groqModel };
+  }
+
+  if (geminiKey) {
+    if (geminiKey.startsWith("gsk_")) {
+      return { provider: "groq", apiKey: geminiKey, model: groqModel };
+    }
+    return { provider: "gemini", apiKey: geminiKey, model: geminiModel };
+  }
+
+  return { provider: "groq", apiKey: "", model: groqModel };
 }
 
 function normalizeMessages(rawMessages) {
@@ -99,28 +133,37 @@ function normalizeMessages(rawMessages) {
     if (item.role === "user") {
       role = "user";
     } else if (item.role === "assistant" || item.role === "model") {
-      role = "model";
+      role = "assistant";
     }
 
     if (!role) continue;
 
-    // Evita iniciar a conversa na API do Gemini com turno "model" (ex.: saudação inicial local).
+    // Evita iniciar a conversa na API com turno do assistente (ex.: saudação inicial local).
     if (cleaned.length === 0 && role !== "user") {
       continue;
     }
 
     const previous = cleaned[cleaned.length - 1];
     if (previous && previous.role === role) {
-      previous.parts[0].text = `${previous.parts[0].text}\n\n${trimmed}`.slice(0, MAX_MESSAGE_CHARS);
+      previous.content = `${previous.content}\n\n${trimmed}`.slice(0, MAX_MESSAGE_CHARS);
     } else {
-      cleaned.push({
-        role,
-        parts: [{ text: trimmed }],
-      });
+      cleaned.push({ role, content: trimmed });
     }
   }
 
   return cleaned;
+}
+
+function toGeminiContents(normalizedMessages) {
+  return normalizedMessages.map((msg) => ({
+    role: msg.role === "assistant" ? "model" : "user",
+    parts: [{ text: msg.content }],
+  }));
+}
+
+function extractGroqReply(data) {
+  const content = data?.choices?.[0]?.message?.content;
+  return typeof content === "string" ? content.trim() : "";
 }
 
 function extractGeminiReply(data) {
@@ -153,9 +196,16 @@ export default {
       return jsonResponse({ error: "Origem não autorizada." }, 403, { Vary: "Origin" });
     }
 
+    const { provider, apiKey, model } = resolveProviderConfig(env);
+
     if (request.method === "GET" && url.pathname === "/health") {
       return jsonResponse(
-        { ok: true, service: "i-amigo-worker" },
+        {
+          ok: true,
+          service: "i-amigo-worker",
+          provider,
+          defaultModel: model,
+        },
         200,
         hasOrigin ? corsHeaders : {}
       );
@@ -169,10 +219,9 @@ export default {
       );
     }
 
-    const apiKey = typeof env?.GEMINI_API_KEY === "string" ? env.GEMINI_API_KEY.trim() : "";
     if (!apiKey) {
       return jsonResponse(
-        { error: "Worker configurado sem GEMINI_API_KEY nos Secrets." },
+        { error: "Worker configurado sem GROQ_API_KEY nos Secrets." },
         503,
         corsHeaders
       );
@@ -185,8 +234,8 @@ export default {
       return jsonResponse({ error: "JSON inválido no corpo da requisição." }, 400, corsHeaders);
     }
 
-    const contents = normalizeMessages(body?.messages);
-    if (contents.length === 0) {
+    const normalizedMessages = normalizeMessages(body?.messages);
+    if (normalizedMessages.length === 0) {
       return jsonResponse(
         { error: "Envie um array 'messages' válido com ao menos uma mensagem de usuário." },
         400,
@@ -194,30 +243,48 @@ export default {
       );
     }
 
-    const model = (typeof env?.GEMINI_MODEL === "string" && env.GEMINI_MODEL.trim())
-      ? env.GEMINI_MODEL.trim()
-      : DEFAULT_MODEL;
+    const isGroq = provider === "groq";
+    const endpoint = isGroq
+      ? GROQ_ENDPOINT
+      : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const headers = isGroq
+      ? {
+          "Authorization": `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        }
+      : {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        };
+
+    const payload = isGroq
+      ? {
+          model,
+          messages: [
+            { role: "system", content: SYSTEM_PROMPT },
+            ...normalizedMessages,
+          ],
+          temperature: 0.75,
+          max_tokens: 700,
+        }
+      : {
+          systemInstruction: {
+            parts: [{ text: SYSTEM_PROMPT }],
+          },
+          contents: toGeminiContents(normalizedMessages),
+          generationConfig: {
+            temperature: 0.8,
+            maxOutputTokens: 700,
+          },
+        };
 
     let upstreamResponse;
     try {
       upstreamResponse = await fetch(endpoint, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKey,
-        },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: SYSTEM_PROMPT }],
-          },
-          contents,
-          generationConfig: {
-            temperature: 0.8,
-            maxOutputTokens: 700,
-          },
-        }),
+        headers,
+        body: JSON.stringify(payload),
       });
     } catch {
       return jsonResponse(
@@ -232,6 +299,7 @@ export default {
         {
           reply: "Ops! Muita gente batendo papo comigo ao mesmo tempo no plano gratuito agora. Tenta de novo em alguns segundinhos?",
           rateLimited: true,
+          provider,
           model,
         },
         429,
@@ -258,7 +326,7 @@ export default {
       );
     }
 
-    const reply = extractGeminiReply(data);
+    const reply = isGroq ? extractGroqReply(data) : extractGeminiReply(data);
     if (!reply) {
       return jsonResponse(
         { error: "Não consegui montar uma resposta para essa mensagem. Pode tentar reformular?" },
@@ -267,6 +335,6 @@ export default {
       );
     }
 
-    return jsonResponse({ reply, model }, 200, corsHeaders);
+    return jsonResponse({ reply, provider, model }, 200, corsHeaders);
   },
 };

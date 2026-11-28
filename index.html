@@ -120,7 +120,7 @@
       <div class="iamigo-modal-header">
         <div>
           <h2 id="worker-modal-title" class="iamigo-modal-title">Conectar API</h2>
-          <p id="worker-modal-subtitle" class="iamigo-modal-subtitle">Opcional — para ativar o modo Gemini Flash Online</p>
+          <p id="worker-modal-subtitle" class="iamigo-modal-subtitle">Opcional — para ativar o modo IA Online</p>
         </div>
         <button
           type="button"
@@ -166,13 +166,13 @@
             </span>
           </div>
 
-          <label for="local-api-key-input" class="iamigo-field-label">API Key do Gemini</label>
+          <label for="local-api-key-input" class="iamigo-field-label">API Key do Groq (ou Gemini)</label>
           <div class="iamigo-input-wrap">
             <input
               type="password"
               id="local-api-key-input"
               class="iamigo-field-input iamigo-field-input--with-action"
-              placeholder="AIza..."
+              placeholder="gsk_... (pegue grátis em console.groq.com/keys)"
               spellcheck="false"
               autocomplete="off"
             />
@@ -186,23 +186,33 @@
               Mostrar
             </button>
           </div>
+          <p class="iamigo-field-help">
+            Pegue grátis em
+            <a
+              href="https://console.groq.com/keys"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="iamigo-inline-link"
+            >console.groq.com/keys</a>.
+            Sugestão de modelo: <code>llama-3.3-70b-versatile</code> (ou <code>llama-3.1-8b-instant</code>).
+          </p>
 
-          <label for="local-model-input" class="iamigo-field-label iamigo-field-label--spaced">Modelo Gemini (opcional)</label>
+          <label for="local-model-input" class="iamigo-field-label iamigo-field-label--spaced">Modelo (opcional)</label>
           <input
             type="text"
             id="local-model-input"
             class="iamigo-field-input"
             list="local-model-presets"
-            value="gemini-3.8-flash"
-            placeholder="gemini-3.8-flash"
+            value="llama-3.3-70b-versatile"
+            placeholder="llama-3.3-70b-versatile"
             spellcheck="false"
             autocomplete="off"
           />
           <datalist id="local-model-presets">
+            <option value="llama-3.3-70b-versatile"></option>
+            <option value="llama-3.1-8b-instant"></option>
             <option value="gemini-3.8-flash"></option>
             <option value="gemini-2.5-flash"></option>
-            <option value="gemini-3.5-flash-lite"></option>
-            <option value="gemini-2.5-flash-lite"></option>
           </datalist>
           <p id="local-proxy-hint" class="iamigo-field-help">
             Dica: rodando com <code>node dev-server.js</code>, as chamadas passam pelo proxy local <code>/api/chat</code> (ou aceitam um <code>.env</code>).
@@ -213,7 +223,7 @@
           <div class="iamigo-security-note" role="note">
             <strong>Segurança no navegador:</strong>
             <span>
-              NUNCA coloque sua API Key do Gemini aqui ou no código do site. Informe apenas a
+              NUNCA coloque sua API Key do Groq ou Gemini aqui ou no código do site. Informe apenas a
               <strong>URL pública do seu Worker</strong> (a chave secreta fica protegida dentro do Cloudflare).
             </span>
           </div>

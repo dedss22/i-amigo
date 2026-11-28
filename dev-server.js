@@ -4,7 +4,8 @@
  * - Carrega variáveis de `.env` e `.dev.vars` (se existirem na raiz, sem falhar).
  * - Serve `index.html` e `src/*` em http://localhost:4321 (bloqueando arquivos sensíveis com 404).
  * - Injeta `window.IAMIGO_LOCAL_PROXY` apenas em memória ao servir `/src/config.js`.
- * - Expõe `GET /api/health` e `POST /api/chat` com a mesma persona de `worker/worker.js`.
+ * - Expõe `GET /api/health` e `POST /api/chat` com suporte principal à API da Groq
+ *   (e fallback opcional para Gemini) mantendo a mesma persona de `worker/worker.js`.
  */
 
 'use strict';
@@ -15,11 +16,15 @@ const path = require('path');
 
 const DEFAULT_PORT = 4321;
 const DEFAULT_HOST = '127.0.0.1';
-const DEFAULT_MODEL = 'gemini-3.8-flash';
+const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+const DEFAULT_MODEL = DEFAULT_GROQ_MODEL;
+const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
 const MAX_HISTORY_MESSAGES = 16;
 const MAX_MESSAGE_CHARS = 2000;
 const MAX_BODY_BYTES = 1024 * 1024;
 const UPSTREAM_TIMEOUT_MS = 25000;
+const LOCALHOST_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/i;
 
 const SYSTEM_PROMPT = `Você é a **I.Amigo — sua I.A amiga!**.
 
@@ -137,8 +142,49 @@ function loadEnvFiles(rootDir = __dirname, targetEnv = process.env) {
 }
 
 function getEnvValue(env, key) {
-  const val = env && typeof env[key] === 'string' ? env[key].trim() : '';
-  return val;
+  return env && typeof env[key] === 'string' ? env[key].trim() : '';
+}
+
+function resolveEnvProxyState(env) {
+  const groqKey = getEnvValue(env, 'GROQ_API_KEY');
+  const geminiKey = getEnvValue(env, 'GEMINI_API_KEY');
+  const groqModel =
+    getEnvValue(env, 'GROQ_MODEL') ||
+    getEnvValue(env, 'AI_MODEL') ||
+    DEFAULT_GROQ_MODEL;
+  const geminiModel =
+    getEnvValue(env, 'GEMINI_MODEL') ||
+    getEnvValue(env, 'AI_MODEL') ||
+    DEFAULT_GEMINI_MODEL;
+
+  if (groqKey) {
+    return {
+      hasEnvKey: true,
+      provider: 'groq',
+      defaultModel: groqModel,
+    };
+  }
+
+  if (geminiKey) {
+    if (geminiKey.startsWith('gsk_')) {
+      return {
+        hasEnvKey: true,
+        provider: 'groq',
+        defaultModel: groqModel,
+      };
+    }
+    return {
+      hasEnvKey: true,
+      provider: 'gemini',
+      defaultModel: geminiModel,
+    };
+  }
+
+  return {
+    hasEnvKey: false,
+    provider: 'groq',
+    defaultModel: groqModel,
+  };
 }
 
 function normalizeMessages(rawMessages) {
@@ -163,28 +209,37 @@ function normalizeMessages(rawMessages) {
     if (item.role === 'user') {
       role = 'user';
     } else if (item.role === 'assistant' || item.role === 'model') {
-      role = 'model';
+      role = 'assistant';
     }
 
     if (!role) continue;
 
-    // Evita iniciar a conversa na API do Gemini com turno "model" (ex.: saudação inicial local).
+    // Evita iniciar a conversa na API com turno do assistente (ex.: saudação inicial local).
     if (cleaned.length === 0 && role !== 'user') {
       continue;
     }
 
     const previous = cleaned[cleaned.length - 1];
     if (previous && previous.role === role) {
-      previous.parts[0].text = `${previous.parts[0].text}\n\n${trimmed}`.slice(0, MAX_MESSAGE_CHARS);
+      previous.content = `${previous.content}\n\n${trimmed}`.slice(0, MAX_MESSAGE_CHARS);
     } else {
-      cleaned.push({
-        role,
-        parts: [{ text: trimmed }],
-      });
+      cleaned.push({ role, content: trimmed });
     }
   }
 
   return cleaned;
+}
+
+function toGeminiContents(normalizedMessages) {
+  return normalizedMessages.map((msg) => ({
+    role: msg.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: msg.content }],
+  }));
+}
+
+function extractGroqReply(data) {
+  const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+  return typeof content === 'string' ? content.trim() : '';
 }
 
 function extractGeminiReply(data) {
@@ -263,11 +318,30 @@ function resolveStaticFile(pathname, rootDir = __dirname) {
   return null;
 }
 
-function sendJson(res, statusCode, payload) {
+function buildLocalCorsHeaders(req) {
+  const headers = {
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, x-local-api-key, x-local-gemini-key',
+    'Access-Control-Max-Age': '86400',
+    'Vary': 'Origin',
+  };
+
+  const origin = req && req.headers && typeof req.headers.origin === 'string'
+    ? req.headers.origin.trim()
+    : '';
+  if (origin && LOCALHOST_ORIGIN_RE.test(origin)) {
+    headers['Access-Control-Allow-Origin'] = origin;
+  }
+
+  return headers;
+}
+
+function sendJson(res, statusCode, payload, extraHeaders = {}) {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    ...extraHeaders,
   });
   res.end(body);
 }
@@ -317,55 +391,149 @@ function readJsonBody(req) {
   });
 }
 
-function resolveRequestedModel(bodyModel, env) {
-  if (typeof bodyModel === 'string') {
-    const trimmed = bodyModel.trim();
-    if (trimmed && /^[A-Za-z0-9._-]{2,80}$/.test(trimmed)) {
-      return trimmed;
-    }
-  }
-  return getEnvValue(env, 'GEMINI_MODEL') || DEFAULT_MODEL;
-}
-
-function getHeaderKey(headers) {
+function getSingleHeader(headers, name) {
   if (!headers) return '';
-  const raw = headers['x-local-gemini-key'];
+  const raw = headers[name];
   if (typeof raw === 'string') return raw.trim();
   if (Array.isArray(raw) && typeof raw[0] === 'string') return raw[0].trim();
   return '';
 }
 
+function getHeaderKey(headers) {
+  return getSingleHeader(headers, 'x-local-api-key') || getSingleHeader(headers, 'x-local-gemini-key');
+}
+
+function resolveRequestedModel(bodyModel, provider, env) {
+  if (typeof bodyModel === 'string') {
+    const trimmed = bodyModel.trim();
+    if (trimmed && !trimmed.includes('..') && /^[A-Za-z0-9._:/-]{2,100}$/.test(trimmed)) {
+      return trimmed;
+    }
+  }
+
+  if (provider === 'gemini') {
+    return getEnvValue(env, 'GEMINI_MODEL') || getEnvValue(env, 'AI_MODEL') || DEFAULT_GEMINI_MODEL;
+  }
+
+  return getEnvValue(env, 'GROQ_MODEL') || getEnvValue(env, 'AI_MODEL') || DEFAULT_GROQ_MODEL;
+}
+
+function resolveChatTarget(req, body, env) {
+  const headerKey = getHeaderKey(req && req.headers);
+  const groqEnvKey = getEnvValue(env, 'GROQ_API_KEY');
+  const geminiEnvKey = getEnvValue(env, 'GEMINI_API_KEY');
+  const rawProvider = body && typeof body.provider === 'string' ? body.provider.trim().toLowerCase() : '';
+  const requestedProvider = rawProvider === 'groq' || rawProvider === 'gemini' ? rawProvider : '';
+
+  let apiKey = '';
+  let keySource = '';
+
+  if (headerKey) {
+    apiKey = headerKey;
+    keySource = 'header';
+  } else if (requestedProvider === 'gemini' && geminiEnvKey) {
+    apiKey = geminiEnvKey;
+    keySource = 'GEMINI_API_KEY';
+  } else if (requestedProvider === 'groq' && groqEnvKey) {
+    apiKey = groqEnvKey;
+    keySource = 'GROQ_API_KEY';
+  } else if (groqEnvKey) {
+    apiKey = groqEnvKey;
+    keySource = 'GROQ_API_KEY';
+  } else if (geminiEnvKey) {
+    apiKey = geminiEnvKey;
+    keySource = 'GEMINI_API_KEY';
+  }
+
+  let provider = 'groq';
+  if (apiKey.startsWith('gsk_')) {
+    provider = 'groq';
+  } else if (apiKey.startsWith('AIza')) {
+    provider = 'gemini';
+  } else if (requestedProvider) {
+    provider = requestedProvider;
+  } else if (keySource === 'GEMINI_API_KEY') {
+    provider = 'gemini';
+  }
+
+  const model = resolveRequestedModel(body && body.model, provider, env);
+  return { apiKey, provider, model };
+}
+
 async function handleChatRequest(req, res, { env, fetchImpl }) {
+  const corsHeaders = buildLocalCorsHeaders(req);
+
   let body;
   try {
     body = await readJsonBody(req);
   } catch (err) {
     if (err && err.statusCode === 413) {
-      sendJson(res, 413, { error: 'Corpo da requisição excede o limite permitido.' });
+      sendJson(res, 413, { error: 'Corpo da requisição excede o limite permitido.' }, corsHeaders);
       return;
     }
-    sendJson(res, 400, { error: 'JSON inválido no corpo da requisição.' });
+    sendJson(res, 400, { error: 'JSON inválido no corpo da requisição.' }, corsHeaders);
     return;
   }
 
-  const contents = normalizeMessages(body && body.messages);
-  if (contents.length === 0) {
-    sendJson(res, 400, {
-      error: "Envie um array 'messages' válido com ao menos uma mensagem de usuário.",
-    });
+  const normalizedMessages = normalizeMessages(body && body.messages);
+  if (normalizedMessages.length === 0) {
+    sendJson(
+      res,
+      400,
+      { error: "Envie um array 'messages' válido com ao menos uma mensagem de usuário." },
+      corsHeaders
+    );
     return;
   }
 
-  const apiKey = getHeaderKey(req.headers) || getEnvValue(env, 'GEMINI_API_KEY');
+  const { apiKey, provider, model } = resolveChatTarget(req, body, env);
   if (!apiKey) {
-    sendJson(res, 503, {
-      error: 'Nenhuma GEMINI_API_KEY configurada. Adicione no .env ou informe sua chave na aba Localhost.',
-    });
+    sendJson(
+      res,
+      503,
+      {
+        error: 'Nenhuma GROQ_API_KEY configurada. Adicione no .env ou informe sua chave na aba Localhost.',
+      },
+      corsHeaders
+    );
     return;
   }
 
-  const model = resolveRequestedModel(body && body.model, env);
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const isGroq = provider === 'groq';
+  const endpoint = isGroq
+    ? GROQ_ENDPOINT
+    : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+
+  const headers = isGroq
+    ? {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${apiKey}`,
+      }
+    : {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      };
+
+  const payload = isGroq
+    ? {
+        model,
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          ...normalizedMessages,
+        ],
+        temperature: 0.75,
+        max_tokens: 700,
+      }
+    : {
+        systemInstruction: {
+          parts: [{ text: SYSTEM_PROMPT }],
+        },
+        contents: toGeminiContents(normalizedMessages),
+        generationConfig: {
+          temperature: 0.8,
+          maxOutputTokens: 700,
+        },
+      };
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
@@ -374,38 +542,35 @@ async function handleChatRequest(req, res, { env, fetchImpl }) {
   try {
     upstreamResponse = await fetchImpl(endpoint, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: SYSTEM_PROMPT }],
-        },
-        contents,
-        generationConfig: {
-          temperature: 0.8,
-          maxOutputTokens: 700,
-        },
-      }),
+      headers,
+      body: JSON.stringify(payload),
       signal: controller.signal,
     });
   } catch {
     clearTimeout(timeoutId);
-    sendJson(res, 502, {
-      error: 'Não consegui falar com o serviço de IA agora. Tente novamente em instantes.',
-    });
+    sendJson(
+      res,
+      502,
+      { error: 'Não consegui falar com o serviço de IA agora. Tente novamente em instantes.' },
+      corsHeaders
+    );
     return;
   }
 
   clearTimeout(timeoutId);
 
   if (upstreamResponse.status === 429) {
-    sendJson(res, 429, {
-      reply: 'Ops! Muita gente batendo papo comigo ao mesmo tempo no plano gratuito agora. Tenta de novo em alguns segundinhos?',
-      rateLimited: true,
-      model,
-    });
+    sendJson(
+      res,
+      429,
+      {
+        reply: 'Ops! Muita gente batendo papo comigo ao mesmo tempo no plano gratuito agora. Tenta de novo em alguns segundinhos?',
+        rateLimited: true,
+        provider,
+        model,
+      },
+      corsHeaders
+    );
     return;
   }
 
@@ -416,14 +581,21 @@ async function handleChatRequest(req, res, { env, fetchImpl }) {
       : '';
     const isAuthError = upstreamResponse.status === 401
       || upstreamResponse.status === 403
-      || /api key/i.test(upstreamMsg);
+      || /api key|invalid_api_key/i.test(upstreamMsg);
 
-    sendJson(res, isAuthError ? 401 : 502, {
-      error: isAuthError
-        ? 'API Key do Gemini inválida ou sem permissão para este modelo.'
-        : 'Falha temporária ao gerar resposta na API de IA.',
-      model,
-    });
+    const providerLabel = isGroq ? 'Groq' : 'Gemini';
+    sendJson(
+      res,
+      isAuthError ? 401 : 502,
+      {
+        error: isAuthError
+          ? `API Key do ${providerLabel} inválida ou sem permissão para este modelo.`
+          : 'Falha temporária ao gerar resposta na API de IA.',
+        provider,
+        model,
+      },
+      corsHeaders
+    );
     return;
   }
 
@@ -431,19 +603,22 @@ async function handleChatRequest(req, res, { env, fetchImpl }) {
   try {
     data = await upstreamResponse.json();
   } catch {
-    sendJson(res, 502, { error: 'Resposta inesperada recebida da API de IA.' });
+    sendJson(res, 502, { error: 'Resposta inesperada recebida da API de IA.' }, corsHeaders);
     return;
   }
 
-  const reply = extractGeminiReply(data);
+  const reply = isGroq ? extractGroqReply(data) : extractGeminiReply(data);
   if (!reply) {
-    sendJson(res, 502, {
-      error: 'Não consegui montar uma resposta para essa mensagem. Pode tentar reformular?',
-    });
+    sendJson(
+      res,
+      502,
+      { error: 'Não consegui montar uma resposta para essa mensagem. Pode tentar reformular?' },
+      corsHeaders
+    );
     return;
   }
 
-  sendJson(res, 200, { reply, model });
+  sendJson(res, 200, { reply, provider, model }, corsHeaders);
 }
 
 function handleStaticRequest(req, res, pathname, { rootDir, env }) {
@@ -469,8 +644,15 @@ function handleStaticRequest(req, res, pathname, { rootDir, env }) {
       const contentType = MIME_TYPES[ext] || 'application/octet-stream';
 
       if (resolved.isConfigJs) {
-        const hasEnvKey = Boolean(getEnvValue(env, 'GEMINI_API_KEY'));
-        const injection = `\n;window.IAMIGO_LOCAL_PROXY = { enabled: true, url: "/api/chat", hasEnvKey: ${hasEnvKey} };\n`;
+        const { hasEnvKey, provider, defaultModel } = resolveEnvProxyState(env);
+        const proxyPayload = JSON.stringify({
+          enabled: true,
+          url: '/api/chat',
+          hasEnvKey,
+          provider,
+          defaultModel,
+        });
+        const injection = `\n;window.IAMIGO_LOCAL_PROXY = ${proxyPayload};\n`;
         const combined = Buffer.concat([data, Buffer.from(injection, 'utf8')]);
         res.writeHead(200, {
           'Content-Type': contentType,
@@ -508,16 +690,28 @@ function createAppServer(options = {}) {
     }
 
     const pathname = url.pathname;
+    const corsHeaders = buildLocalCorsHeaders(req);
+
+    if (req.method === 'OPTIONS' && pathname.startsWith('/api/')) {
+      res.writeHead(204, corsHeaders);
+      res.end();
+      return;
+    }
 
     if (req.method === 'GET' && pathname === '/api/health') {
-      const envKey = getEnvValue(env, 'GEMINI_API_KEY');
-      const model = getEnvValue(env, 'GEMINI_MODEL') || DEFAULT_MODEL;
-      sendJson(res, 200, {
-        ok: true,
-        mode: 'localhost',
-        hasEnvKey: Boolean(envKey),
-        model,
-      });
+      const { hasEnvKey, provider, defaultModel } = resolveEnvProxyState(env);
+      sendJson(
+        res,
+        200,
+        {
+          ok: true,
+          mode: 'localhost',
+          hasEnvKey,
+          provider,
+          model: defaultModel,
+        },
+        corsHeaders
+      );
       return;
     }
 
@@ -527,7 +721,7 @@ function createAppServer(options = {}) {
     }
 
     if (pathname.startsWith('/api/')) {
-      sendJson(res, 404, { error: 'Rota de API não encontrada.' });
+      sendJson(res, 404, { error: 'Rota de API não encontrada.' }, corsHeaders);
       return;
     }
 
@@ -560,8 +754,7 @@ function startServer(options = {}) {
   server.listen(requestedPort, host, () => {
     const addr = server.address();
     const activePort = typeof addr === 'object' && addr ? addr.port : requestedPort;
-    const hasEnvKey = Boolean(getEnvValue(env, 'GEMINI_API_KEY'));
-    const model = getEnvValue(env, 'GEMINI_MODEL') || DEFAULT_MODEL;
+    const { hasEnvKey, provider, defaultModel } = resolveEnvProxyState(env);
 
     if (!options.silent) {
       console.log('');
@@ -569,9 +762,10 @@ function startServer(options = {}) {
       console.log('  I.Amigo — Servidor Localhost Iniciado!');
       console.log('===============================================');
       console.log(`  URL:        http://localhost:${activePort}`);
-      console.log(`  Modelo:     ${model}`);
+      console.log(`  Provedor:   ${provider}`);
+      console.log(`  Modelo:     ${defaultModel}`);
       console.log(`  Env files:  ${loadedFiles.length ? loadedFiles.join(', ') : 'nenhum (usando interface localhost)'}`);
-      console.log(`  GEMINI_API_KEY (.env): ${hasEnvKey ? 'configurada' : 'não definida (cole na aba Localhost ou no .env)'}`);
+      console.log(`  API Key (.env): ${hasEnvKey ? 'configurada' : 'não definida (cole na aba Localhost ou no .env)'}`);
       console.log('  Pressione Ctrl+C para encerrar.');
       console.log('');
     }
@@ -587,11 +781,17 @@ if (require.main === module) {
 module.exports = {
   DEFAULT_PORT,
   DEFAULT_MODEL,
+  DEFAULT_GROQ_MODEL,
+  DEFAULT_GEMINI_MODEL,
   SYSTEM_PROMPT,
   parseEnvContent,
   loadEnvFiles,
+  resolveEnvProxyState,
   normalizeMessages,
+  toGeminiContents,
+  extractGroqReply,
   extractGeminiReply,
+  resolveChatTarget,
   isSensitivePath,
   resolveStaticFile,
   createAppServer,

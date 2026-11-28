@@ -4,9 +4,11 @@
  * IMPORTANTE (SEGURANÇA):
  * - Coloque aqui APENAS a URL pública do seu Cloudflare Worker
  *   (exemplo: "https://iamigo-api.seuuser.workers.dev").
- * - NUNCA coloque sua API Key do Gemini neste arquivo ou em qualquer código
- *   do navegador. A chave fica guardada com segurança como Secret lá no Worker!
- * - Enquanto `workerUrl` estiver vazio (""), a I.Amigo funciona em Modo Amigo Local.
+ * - NUNCA coloque sua GROQ_API_KEY (gsk_...) ou qualquer chave de API neste arquivo
+ *   ou em qualquer código do navegador. A chave fica guardada com segurança como
+ *   Secret lá no Cloudflare Worker!
+ * - Enquanto `workerUrl` estiver vazio (""), a I.Amigo funciona em Modo Amigo Local
+ *   (ou usa o proxy local do `dev-server.js` / aba Teste rápido em localhost).
  */
 window.IAMIGO_CONFIG = {
   workerUrl: "",

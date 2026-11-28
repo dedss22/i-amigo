@@ -2,9 +2,13 @@
   'use strict';
 
   const STORAGE_KEY_WORKER = 'iamigo_worker_url';
-  const STORAGE_KEY_LOCAL_KEY = 'iamigo_local_gemini_key';
-  const STORAGE_KEY_LOCAL_MODEL = 'iamigo_local_gemini_model';
-  const DEFAULT_LOCAL_MODEL = 'gemini-3.8-flash';
+  const STORAGE_KEY_LOCAL_KEY = 'iamigo_local_api_key';
+  const STORAGE_KEY_LOCAL_MODEL = 'iamigo_local_api_model';
+  const LEGACY_STORAGE_KEY_LOCAL_KEY = 'iamigo_local_gemini_key';
+  const LEGACY_STORAGE_KEY_LOCAL_MODEL = 'iamigo_local_gemini_model';
+  const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
+  const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+  const DEFAULT_LOCAL_MODEL = DEFAULT_GROQ_MODEL;
 
   const isLocalhost = typeof window !== 'undefined' &&
     /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname);
@@ -119,6 +123,19 @@ Regra rigorosa de sutileza comercial:
     return config.workerUrl || '';
   }
 
+  function detectProviderFromKey(apiKey, model = '') {
+    const trimmedKey = String(apiKey || '').trim();
+    if (/^AIza/.test(trimmedKey)) return 'gemini';
+    if (/^gsk_/i.test(trimmedKey)) return 'groq';
+    const trimmedModel = String(model || '').trim();
+    if (/^gemini-/i.test(trimmedModel)) return 'gemini';
+    return 'groq';
+  }
+
+  function getDefaultModelForProvider(provider) {
+    return provider === 'gemini' ? DEFAULT_GEMINI_MODEL : DEFAULT_GROQ_MODEL;
+  }
+
   function getLocalSessionApiKey() {
     if (!isLocalhost) return '';
     try {
@@ -136,6 +153,7 @@ Regra rigorosa de sutileza comercial:
         window.sessionStorage.setItem(STORAGE_KEY_LOCAL_KEY, trimmed);
       } else {
         window.sessionStorage.removeItem(STORAGE_KEY_LOCAL_KEY);
+        window.sessionStorage.removeItem(LEGACY_STORAGE_KEY_LOCAL_KEY);
       }
       return true;
     } catch {
@@ -147,7 +165,9 @@ Regra rigorosa de sutileza comercial:
     if (!isLocalhost) return DEFAULT_LOCAL_MODEL;
     try {
       const stored = (window.sessionStorage.getItem(STORAGE_KEY_LOCAL_MODEL) || '').trim();
-      return stored || DEFAULT_LOCAL_MODEL;
+      if (stored) return stored;
+      const sessionKey = getLocalSessionApiKey();
+      return getDefaultModelForProvider(detectProviderFromKey(sessionKey));
     } catch {
       return DEFAULT_LOCAL_MODEL;
     }
@@ -161,6 +181,7 @@ Regra rigorosa de sutileza comercial:
         window.sessionStorage.setItem(STORAGE_KEY_LOCAL_MODEL, trimmed);
       } else {
         window.sessionStorage.removeItem(STORAGE_KEY_LOCAL_MODEL);
+        window.sessionStorage.removeItem(LEGACY_STORAGE_KEY_LOCAL_MODEL);
       }
       return true;
     } catch {
@@ -172,10 +193,16 @@ Regra rigorosa de sutileza comercial:
     if (!isLocalhost) return null;
     const proxy = typeof window !== 'undefined' ? window.IAMIGO_LOCAL_PROXY : null;
     if (!proxy || proxy.enabled !== true) return null;
+    const provider = proxy.provider === 'gemini' ? 'gemini' : 'groq';
+    const defaultModel = typeof proxy.defaultModel === 'string' && proxy.defaultModel.trim()
+      ? proxy.defaultModel.trim()
+      : getDefaultModelForProvider(provider);
     return {
       enabled: true,
       url: typeof proxy.url === 'string' && proxy.url.trim() ? proxy.url.trim() : '/api/chat',
-      hasEnvKey: Boolean(proxy.hasEnvKey)
+      hasEnvKey: Boolean(proxy.hasEnvKey),
+      provider,
+      defaultModel
     };
   }
 
@@ -189,17 +216,21 @@ Regra rigorosa de sutileza comercial:
       const proxy = getLocalProxyConfig();
       const sessionKey = getLocalSessionApiKey();
       if (sessionKey) {
+        const model = getLocalSessionModel();
         return {
           mode: 'localhost-session',
           key: sessionKey,
-          model: getLocalSessionModel(),
+          model,
+          provider: detectProviderFromKey(sessionKey, model),
           proxy
         };
       }
       if (proxy && proxy.hasEnvKey) {
         return {
           mode: 'localhost-env',
-          url: proxy.url
+          url: proxy.url,
+          provider: proxy.provider,
+          model: proxy.defaultModel
         };
       }
     }
@@ -215,13 +246,17 @@ Regra rigorosa de sutileza comercial:
     modeBadgeEl.classList.toggle('iamigo-badge--local', !isOnline);
 
     if (connection.mode === 'worker') {
-      modeBadgeTextEl.textContent = 'Gemini Flash Online';
+      modeBadgeTextEl.textContent = 'IA Online (Worker)';
       modeBadgeEl.title = 'Conectado via Cloudflare Worker';
     } else if (connection.mode === 'localhost-session') {
-      modeBadgeTextEl.textContent = 'Gemini Flash (Localhost)';
+      modeBadgeTextEl.textContent = connection.provider === 'gemini'
+        ? 'Gemini Online (Localhost)'
+        : 'Groq Online (Localhost)';
       modeBadgeEl.title = 'Conectado em localhost via chave temporária desta aba (sessionStorage)';
     } else if (connection.mode === 'localhost-env') {
-      modeBadgeTextEl.textContent = 'Gemini Flash (Localhost .env)';
+      modeBadgeTextEl.textContent = connection.provider === 'gemini'
+        ? 'Gemini Flash (Localhost .env)'
+        : 'Groq Llama (Localhost .env)';
       modeBadgeEl.title = 'Conectado automaticamente via dev-server.js (.env local)';
     } else {
       modeBadgeTextEl.textContent = 'Modo Amigo Local';
@@ -706,26 +741,45 @@ Regra rigorosa de sutileza comercial:
       .trim();
   }
 
-  function classifyGeminiFailure(status, data) {
+  function classifyApiFailure(status, data) {
     if (status === 429 || data?.rateLimited) return 'rate-limit';
     if (status === 400 || status === 401 || status === 403) return 'auth';
     return 'generic';
   }
 
-  function buildLocalGeminiFailureNotice(reason) {
+  function buildLocalApiFailureNotice(reason, provider = 'groq') {
+    const providerLabel = provider === 'gemini' ? 'Gemini' : 'Groq';
     if (reason === 'auth') {
-      return 'Não consegui autenticar na API do Gemini com essa chave (confira em "Conectar API"). Segui no Modo Amigo Local pra não parar nosso papo:';
+      return `Não consegui autenticar na API do ${providerLabel} com essa chave (confira em "Conectar API"). Segui no Modo Amigo Local pra não parar nosso papo:`;
     }
     if (reason === 'rate-limit') {
-      return 'O plano gratuito do Gemini atingiu o limite momentâneo (429). Segui no Modo Amigo Local pra gente continuar:';
+      return `O limite gratuito da API do ${providerLabel} foi atingido momentaneamente (429). Segui no Modo Amigo Local pra gente continuar:`;
     }
     if (reason === 'network') {
-      return 'Não consegui alcançar a API do Gemini agora (rede/conexão). Segui no Modo Amigo Local por enquanto:';
+      return `Não consegui alcançar a API do ${providerLabel} agora (rede/conexão). Segui no Modo Amigo Local por enquanto:`;
     }
-    return 'A API do Gemini retornou uma falha temporária agora. Segui no Modo Amigo Local pra não interromper a conversa:';
+    return `A API do ${providerLabel} retornou uma falha temporária agora. Segui no Modo Amigo Local pra não interromper a conversa:`;
   }
 
-  async function requestLocalProxyReply(history, proxyUrl, extraHeaders = {}, model = '') {
+  function normalizeGroqMessages(history) {
+    const recent = Array.isArray(history) ? history.slice(-16) : [];
+    const normalized = [];
+
+    for (const msg of recent) {
+      if (!msg || typeof msg !== 'object') continue;
+      if (msg.role !== 'user' && msg.role !== 'assistant') continue;
+      const content = String(msg.content || '').trim().slice(0, 2000);
+      if (!content) continue;
+      normalized.push({ role: msg.role, content });
+    }
+
+    return [
+      { role: 'system', content: IAMIGO_SYSTEM_PROMPT },
+      ...normalized
+    ];
+  }
+
+  async function requestLocalProxyReply(history, proxyUrl, extraHeaders = {}, options = {}) {
     if (!isLocalhost || !proxyUrl) return { ok: false, reason: 'network' };
 
     const controller = new AbortController();
@@ -738,8 +792,11 @@ Regra rigorosa de sutileza comercial:
           content: msg.content
         }))
       };
-      if (model) {
-        payload.model = model;
+      if (options.model) {
+        payload.model = options.model;
+      }
+      if (options.provider) {
+        payload.provider = options.provider;
       }
 
       const response = await fetch(proxyUrl, {
@@ -760,7 +817,7 @@ Regra rigorosa de sutileza comercial:
       }
 
       if (!response.ok || !data || typeof data.reply !== 'string' || !data.reply.trim()) {
-        return { ok: false, reason: classifyGeminiFailure(response.status, data) };
+        return { ok: false, reason: classifyApiFailure(response.status, data) };
       }
 
       return { ok: true, text: data.reply.trim() };
@@ -770,7 +827,57 @@ Regra rigorosa de sutileza comercial:
     }
   }
 
-  async function requestDirectGeminiReply(history, apiKey, model = DEFAULT_LOCAL_MODEL) {
+  async function requestDirectGroqReply(history, apiKey, model = DEFAULT_GROQ_MODEL) {
+    if (!isLocalhost || !apiKey) return { ok: false, reason: 'auth' };
+
+    const messages = normalizeGroqMessages(history);
+    if (messages.length <= 1) return { ok: false, reason: 'generic' };
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 18000);
+    const chosenModel = (model || DEFAULT_GROQ_MODEL).trim();
+
+    try {
+      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({
+          model: chosenModel,
+          messages,
+          temperature: 0.75,
+          max_tokens: 700
+        }),
+        signal: controller.signal
+      });
+
+      window.clearTimeout(timeoutId);
+
+      const data = await response.json().catch(() => null);
+      if (response.status === 429) {
+        return { ok: false, reason: 'rate-limit' };
+      }
+      if (!response.ok) {
+        return { ok: false, reason: classifyApiFailure(response.status, data) };
+      }
+
+      const reply = typeof data?.choices?.[0]?.message?.content === 'string'
+        ? data.choices[0].message.content.trim()
+        : '';
+      if (!reply) {
+        return { ok: false, reason: 'generic' };
+      }
+
+      return { ok: true, text: reply };
+    } catch {
+      window.clearTimeout(timeoutId);
+      return { ok: false, reason: 'network' };
+    }
+  }
+
+  async function requestDirectGeminiReply(history, apiKey, model = DEFAULT_GEMINI_MODEL) {
     if (!isLocalhost || !apiKey) return { ok: false, reason: 'auth' };
 
     const contents = normalizeGeminiContents(history);
@@ -778,7 +885,7 @@ Regra rigorosa de sutileza comercial:
 
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), 18000);
-    const chosenModel = (model || DEFAULT_LOCAL_MODEL).trim();
+    const chosenModel = (model || DEFAULT_GEMINI_MODEL).trim();
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chosenModel)}:generateContent`;
 
     try {
@@ -808,7 +915,7 @@ Regra rigorosa de sutileza comercial:
         return { ok: false, reason: 'rate-limit' };
       }
       if (!response.ok) {
-        return { ok: false, reason: classifyGeminiFailure(response.status, data) };
+        return { ok: false, reason: classifyApiFailure(response.status, data) };
       }
 
       const reply = extractGeminiReply(data);
@@ -853,26 +960,36 @@ Regra rigorosa de sutileza comercial:
     if (connection.mode === 'worker') {
       replyObj = await requestWorkerReply(state.messages, connection.url);
     } else if (connection.mode === 'localhost-session') {
-      const result = connection.proxy && connection.proxy.enabled
-        ? await requestLocalProxyReply(
-            state.messages,
-            connection.proxy.url,
-            { 'x-local-gemini-key': connection.key },
-            connection.model
-          )
-        : await requestDirectGeminiReply(state.messages, connection.key, connection.model);
+      let result;
+      if (connection.proxy && connection.proxy.enabled) {
+        result = await requestLocalProxyReply(
+          state.messages,
+          connection.proxy.url,
+          { 'x-local-api-key': connection.key },
+          { model: connection.model, provider: connection.provider }
+        );
+      } else if (connection.provider === 'gemini') {
+        result = await requestDirectGeminiReply(state.messages, connection.key, connection.model);
+      } else {
+        result = await requestDirectGroqReply(state.messages, connection.key, connection.model);
+      }
 
       if (result.ok) {
         replyObj = { text: result.text, includeContactLink: false };
       } else {
-        fallbackNote = buildLocalGeminiFailureNotice(result.reason);
+        fallbackNote = buildLocalApiFailureNotice(result.reason, connection.provider);
       }
     } else if (connection.mode === 'localhost-env') {
-      const result = await requestLocalProxyReply(state.messages, connection.url);
+      const result = await requestLocalProxyReply(
+        state.messages,
+        connection.url,
+        {},
+        { model: connection.model, provider: connection.provider }
+      );
       if (result.ok) {
         replyObj = { text: result.text, includeContactLink: false };
       } else {
-        fallbackNote = buildLocalGeminiFailureNotice(result.reason);
+        fallbackNote = buildLocalApiFailureNotice(result.reason, connection.provider);
       }
     }
 
@@ -939,7 +1056,7 @@ Regra rigorosa de sutileza comercial:
       }
       if (footerWorkerEl) footerWorkerEl.hidden = false;
       if (modalSubtitleEl) {
-        modalSubtitleEl.textContent = 'Opcional — para ativar o modo Gemini Flash Online';
+        modalSubtitleEl.textContent = 'Opcional — para ativar o modo IA Online';
       }
       return;
     }
@@ -987,21 +1104,53 @@ Regra rigorosa de sutileza comercial:
     toggleLocalKeyBtnEl.setAttribute('aria-label', visible ? 'Ocultar API Key' : 'Mostrar API Key');
   }
 
+  function syncModelWithKeyPrefix(rawKey) {
+    if (!localModelInputEl) return;
+    const trimmedKey = String(rawKey || '').trim();
+    const currentModel = localModelInputEl.value.trim();
+
+    if (/^gsk_/i.test(trimmedKey)) {
+      if (!currentModel || currentModel === DEFAULT_GEMINI_MODEL || /^gemini-/i.test(currentModel)) {
+        localModelInputEl.value = DEFAULT_GROQ_MODEL;
+      }
+    } else if (/^AIza/.test(trimmedKey)) {
+      if (!currentModel || currentModel === DEFAULT_GROQ_MODEL || /^llama-/i.test(currentModel)) {
+        localModelInputEl.value = DEFAULT_GEMINI_MODEL;
+      }
+    }
+  }
+
   function openWorkerModal() {
     state.lastFocusedBeforeModal = document.activeElement;
     syncModalEnvironmentVisibility();
     workerUrlInputEl.value = safeGetStorage(STORAGE_KEY_WORKER) || config.workerUrl || '';
 
     if (isLocalhost) {
-      if (localApiKeyInputEl) localApiKeyInputEl.value = getLocalSessionApiKey();
+      const proxy = getLocalProxyConfig();
+      const sessionKey = getLocalSessionApiKey();
+      if (localApiKeyInputEl) localApiKeyInputEl.value = sessionKey;
       setLocalKeyVisibility(false);
-      if (localModelInputEl) localModelInputEl.value = getLocalSessionModel();
+
+      if (localModelInputEl) {
+        let storedModel = '';
+        try {
+          storedModel = (window.sessionStorage.getItem(STORAGE_KEY_LOCAL_MODEL) || '').trim();
+        } catch {
+          storedModel = '';
+        }
+        if (storedModel) {
+          localModelInputEl.value = storedModel;
+        } else if (sessionKey) {
+          localModelInputEl.value = getLocalSessionModel();
+        } else {
+          localModelInputEl.value = (proxy && proxy.defaultModel) || DEFAULT_GROQ_MODEL;
+        }
+      }
 
       if (localProxyHintEl) {
-        const proxy = getLocalProxyConfig();
         localProxyHintEl.innerHTML = proxy
           ? 'Proxy ativo via <code>dev-server.js</code> (<code>/api/chat</code>). Você também pode configurar um arquivo <code>.env</code>.'
-          : 'Sem <code>dev-server.js</code>: a chamada vai direto para a API do Gemini usando a chave desta aba.';
+          : 'Sem <code>dev-server.js</code>: a chamada vai direto para a API do Groq (ou Gemini) usando a chave desta aba.';
       }
 
       const initialTab = getActiveWorkerUrl() ? 'worker' : 'localhost';
@@ -1036,10 +1185,16 @@ Regra rigorosa de sutileza comercial:
     if (!trimmed) {
       return { valid: true, url: '' };
     }
-    if (/^AIza[0-9A-Za-z_-]{10,}/.test(trimmed)) {
+    if (/^gsk_/i.test(trimmed)) {
       return {
         valid: false,
-        error: 'Ops! Isso parece uma API Key do Google. Nunca cole chaves aqui — use apenas a URL https://... do Worker.'
+        error: 'Ops! Isso parece uma API Key do Groq (gsk_...). Nunca cole chaves aqui — informe apenas a URL https://... do Worker.'
+      };
+    }
+    if (/^AIza/.test(trimmed)) {
+      return {
+        valid: false,
+        error: 'Ops! Isso parece uma API Key do Gemini (AIza...). Nunca cole chaves aqui — informe apenas a URL https://... do Worker.'
       };
     }
     try {
@@ -1057,45 +1212,55 @@ Regra rigorosa de sutileza comercial:
     if (!isLocalhost || !localApiKeyInputEl) return;
 
     const rawKey = localApiKeyInputEl.value.trim();
-    const rawModel = (localModelInputEl ? localModelInputEl.value.trim() : '') || DEFAULT_LOCAL_MODEL;
-
     if (!rawKey) {
-      setModalStatus('Cole sua API Key do Gemini (AIza...) para testar e salvar nesta aba.', 'error');
+      setModalStatus('Cole sua API Key do Groq (gsk_...) ou Gemini (AIza...) para testar e salvar nesta aba.', 'error');
       localApiKeyInputEl.focus();
       return;
     }
+
+    syncModelWithKeyPrefix(rawKey);
+    const typedModel = localModelInputEl ? localModelInputEl.value.trim() : '';
+    const provider = detectProviderFromKey(rawKey, typedModel);
+    const providerLabel = provider === 'gemini' ? 'Gemini' : 'Groq';
+    const rawModel = typedModel || getDefaultModelForProvider(provider);
 
     setLocalSessionApiKey(rawKey);
     setLocalSessionModel(rawModel);
     if (localModelInputEl) localModelInputEl.value = rawModel;
     updateModeBadge();
 
-    setModalStatus('Testando conexão com a API do Gemini...');
+    setModalStatus(`Testando conexão com a API do ${providerLabel}...`);
 
     const proxy = getLocalProxyConfig();
     const testHistory = [{ role: 'user', content: 'Responda apenas: ok' }];
-    const result = proxy && proxy.enabled
-      ? await requestLocalProxyReply(
-          testHistory,
-          proxy.url,
-          { 'x-local-gemini-key': rawKey },
-          rawModel
-        )
-      : await requestDirectGeminiReply(testHistory, rawKey, rawModel);
+    let result;
+    if (proxy && proxy.enabled) {
+      result = await requestLocalProxyReply(
+        testHistory,
+        proxy.url,
+        { 'x-local-api-key': rawKey },
+        { model: rawModel, provider }
+      );
+    } else if (provider === 'gemini') {
+      result = await requestDirectGeminiReply(testHistory, rawKey, rawModel);
+    } else {
+      result = await requestDirectGroqReply(testHistory, rawKey, rawModel);
+    }
 
     if (result.ok) {
       if (getActiveWorkerUrl()) {
         setModalStatus('Chave validada e salva nesta aba! Obs.: há uma URL de Worker salva na outra aba com prioridade.', 'ok');
       } else {
-        setModalStatus('Chave validada e salva nesta aba! Modo Gemini Flash (Localhost) ativo.', 'ok');
+        const badgeLabel = provider === 'gemini' ? 'Gemini Online (Localhost)' : 'Groq Online (Localhost)';
+        setModalStatus(`Chave validada e salva nesta aba! Modo ${badgeLabel} ativo.`, 'ok');
       }
       return;
     }
 
     if (result.reason === 'auth') {
-      setModalStatus('Chave salva nesta aba, mas o Gemini recusou a autenticação. Confira a API Key e o modelo.', 'error');
+      setModalStatus(`Chave salva nesta aba, mas o ${providerLabel} recusou a autenticação. Confira a API Key e o modelo.`, 'error');
     } else if (result.reason === 'rate-limit') {
-      setModalStatus('Chave salva nesta aba! O Gemini retornou limite temporário (429) agora; se precisar, o chat cai no Modo Amigo Local.', 'ok');
+      setModalStatus(`Chave salva nesta aba! O ${providerLabel} retornou limite temporário (429) agora; se precisar, o chat cai no Modo Amigo Local.`, 'ok');
     } else if (result.reason === 'network') {
       setModalStatus('Chave salva nesta aba, mas não foi possível alcançar a API agora (rede). O chat tentará ao enviar ou usará o Modo Amigo Local.', 'error');
     } else {
@@ -1189,6 +1354,12 @@ Regra rigorosa de sutileza comercial:
       });
     }
 
+    if (localApiKeyInputEl) {
+      localApiKeyInputEl.addEventListener('input', () => {
+        syncModelWithKeyPrefix(localApiKeyInputEl.value);
+      });
+    }
+
     if (saveLocalKeyBtnEl) {
       saveLocalKeyBtnEl.addEventListener('click', saveAndTestLocalKey);
     }
@@ -1200,7 +1371,8 @@ Regra rigorosa de sutileza comercial:
         setLocalKeyVisibility(false);
         setLocalSessionApiKey('');
         setLocalSessionModel('');
-        if (localModelInputEl) localModelInputEl.value = DEFAULT_LOCAL_MODEL;
+        const proxy = getLocalProxyConfig();
+        if (localModelInputEl) localModelInputEl.value = (proxy && proxy.defaultModel) || DEFAULT_GROQ_MODEL;
         updateModeBadge();
         const connection = getActiveConnection();
         if (connection.mode === 'localhost-env') {
@@ -1233,7 +1405,7 @@ Regra rigorosa de sutileza comercial:
       safeSetStorage(STORAGE_KEY_WORKER, check.url);
       updateModeBadge();
       if (check.url) {
-        setModalStatus('URL salva! Modo Gemini Flash Online ativado.', 'ok');
+        setModalStatus('URL salva! Modo IA Online (Worker) ativado.', 'ok');
       } else {
         const connection = getActiveConnection();
         if (connection.mode === 'localhost-session' || connection.mode === 'localhost-env') {

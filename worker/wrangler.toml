@@ -1,17 +1,17 @@
 # Configuração do Cloudflare Worker (Wrangler v3) para a I.Amigo.
-# IMPORTANTE: NUNCA coloque sua GEMINI_API_KEY aqui!
+# IMPORTANTE: NUNCA coloque sua GROQ_API_KEY aqui!
 # Cadastre-a como Secret no Cloudflare Dashboard (Settings -> Variables and Secrets -> Secret)
-# ou via CLI com: npx wrangler secret put GEMINI_API_KEY
+# ou via CLI com: npx wrangler secret put GROQ_API_KEY
 
 name = "iamigo-api"
 main = "worker.js"
 compatibility_date = "2026-11-01"
 
 [vars]
-# Modelo padrão no Free Tier do Google AI Studio.
-# Caso precise de mais requisições por dia (RPD) no Free Tier, você pode trocar
-# para "gemini-3.5-flash-lite" aqui ou diretamente nas variáveis do Cloudflare Dashboard.
-GEMINI_MODEL = "gemini-3.8-flash"
+# Modelo padrão no Free Tier da Groq.
+# Caso queira uma cota ainda maior de requisições/tokens por minuto, você pode trocar
+# para "llama-3.1-8b-instant" aqui ou diretamente nas variáveis do Cloudflare Dashboard.
+GROQ_MODEL = "llama-3.3-70b-versatile"
 
 # Opcional: adicione outros domínios permitidos no CORS separados por vírgula.
 # ALLOWED_ORIGINS = "https://meu-outro-site.com"
