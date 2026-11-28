@@ -22,14 +22,12 @@ if not exist ".env" (
   echo.
   echo [AVISO] Arquivo .env ainda nao existe nesta pasta.
   echo Voce pode testar agora mesmo de 2 jeitos:
-  echo   1^) Na tela que vai abrir, clique em "Conectar API" ^> aba "Localhost" e cole sua API Key.
-  echo   2^) Ou copie ".env.example" para ".env" e coloque GEMINI_API_KEY=...
+  echo   1^) Na tela que vai abrir, clique em "Conectar API" ^> aba "Localhost" e cole sua API Key do Groq ^(gsk_...^).
+  echo   2^) Ou copie ".env.example" para ".env" e coloque GROQ_API_KEY=...
   echo.
 )
 
-set "LOCAL_PORT=4321"
-start "" "http://localhost:%LOCAL_PORT%"
-node dev-server.js
+node dev-server.js --open
 
 if errorlevel 1 (
   echo.

@@ -734,6 +734,13 @@ function createAppServer(options = {}) {
   });
 }
 
+function openBrowserUrl(targetUrl) {
+  if (process.platform === 'win32') {
+    const { spawn } = require('child_process');
+    spawn('cmd', ['/c', 'start', '', targetUrl], { detached: true, stdio: 'ignore' }).unref();
+  }
+}
+
 function startServer(options = {}) {
   const rootDir = options.rootDir || __dirname;
   const env = options.env || process.env;
@@ -742,7 +749,8 @@ function startServer(options = {}) {
   const requestedPort = options.port !== undefined
     ? Number(options.port)
     : (Number(getEnvValue(env, 'PORT')) || DEFAULT_PORT);
-  const host = options.host || DEFAULT_HOST;
+  const host = options.host;
+  const shouldOpen = Boolean(options.open || process.argv.includes('--open'));
 
   const server = createAppServer({
     rootDir,
@@ -751,7 +759,16 @@ function startServer(options = {}) {
     loadEnv: false,
   });
 
-  server.listen(requestedPort, host, () => {
+  server.on('error', (err) => {
+    if (err && err.code === 'EADDRINUSE' && !options.silent) {
+      console.error(`\n[AVISO] A porta ${requestedPort} já está em uso. Acesse http://localhost:${requestedPort}\n`);
+      if (shouldOpen) openBrowserUrl(`http://localhost:${requestedPort}`);
+      return;
+    }
+    throw err;
+  });
+
+  const onListening = () => {
     const addr = server.address();
     const activePort = typeof addr === 'object' && addr ? addr.port : requestedPort;
     const { hasEnvKey, provider, defaultModel } = resolveEnvProxyState(env);
@@ -762,6 +779,7 @@ function startServer(options = {}) {
       console.log('  I.Amigo — Servidor Localhost Iniciado!');
       console.log('===============================================');
       console.log(`  URL:        http://localhost:${activePort}`);
+      console.log(`  Alternativa: http://127.0.0.1:${activePort}`);
       console.log(`  Provedor:   ${provider}`);
       console.log(`  Modelo:     ${defaultModel}`);
       console.log(`  Env files:  ${loadedFiles.length ? loadedFiles.join(', ') : 'nenhum (usando interface localhost)'}`);
@@ -769,7 +787,17 @@ function startServer(options = {}) {
       console.log('  Pressione Ctrl+C para encerrar.');
       console.log('');
     }
-  });
+
+    if (shouldOpen) {
+      openBrowserUrl(`http://localhost:${activePort}`);
+    }
+  };
+
+  if (host) {
+    server.listen(requestedPort, host, onListening);
+  } else {
+    server.listen(requestedPort, onListening);
+  }
 
   return server;
 }
