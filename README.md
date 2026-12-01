@@ -109,7 +109,8 @@ Pronto! Ao abrir o site publicado, o selo no topo mudará para **IA Online (Work
     "ok": true,
     "service": "i-amigo-worker",
     "provider": "groq",
-    "defaultModel": "openai/gpt-oss-120b"
+    "defaultModel": "openai/gpt-oss-120b",
+    "routes": ["GET /health", "POST /chat", "POST /chess"]
   }
   ```
 - `POST /` ou `POST /chat`
@@ -122,7 +123,7 @@ Pronto! Ao abrir o site publicado, o selo no topo mudará para **IA Online (Work
       "lang": "pt"
     }
     ```
-    *(Aceita `role`: `"user"`, `"assistant"` ou `"model"`, e texto no campo `text` ou `content`. O campo opcional `lang` aceita `"pt"` (padrão) ou `"en"` para ativar a persona dedicada exclusivamente ao inglês, inclusive na mensagem de limite `429`.)*
+    *(Aceita `role`: `"user"`, `"assistant"` ou `"model"`, e texto no campo `text` ou `content`. O campo opcional `lang` aceita `"pt"` (padrão) ou `"en"` para ativar a persona dedicada exclusivamente ao inglês, inclusive na mensagem de limite `429`. Também aceita `"mode": "chess-coach"` para compatibilidade retroativa com o Coach de xadrez.)*
   - Response `200 OK`:
     ```json
     {
@@ -140,3 +141,37 @@ Pronto! Ao abrir o site publicado, o selo no topo mudará para **IA Online (Work
       "model": "openai/gpt-oss-120b"
     }
     ```
+- `POST /chess` (Coach de xadrez do **i.chess**, gratuito e sem CTA comercial)
+  - Request:
+    ```json
+    {
+      "lang": "pt",
+      "event": "hint",
+      "phase": "opening",
+      "playerColor": "white",
+      "botLevel": "intermediate",
+      "recentMoves": ["e4", "e5", "Nf3", "Nc6"],
+      "engine": {
+        "bestMoveSan": "Bb5",
+        "bestMoveUci": "f1b5",
+        "ponderSan": "a6",
+        "pvSan": ["Bb5", "a6", "Ba4"],
+        "scoreType": "cp",
+        "scoreValue": 32,
+        "deltaCp": 0,
+        "userMoveSan": "Nf3"
+      },
+      "question": "Por que esse lance é bom?"
+    }
+    ```
+    *(Aceita `lang`: `"pt"` | `"en"`, `event`: `"hint"` | `"move_review"` | `"game_over"` | `"chat"`, além de campos da engine aninhados em `engine` ou na raiz.)*
+  - Response `200 OK`:
+    ```json
+    {
+      "reply": "Bb5 desenvolve o bispo pressionando o cavalo...",
+      "event": "hint",
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b"
+    }
+    ```
+  - Testes locais do Worker: `node --test tests/chess-worker.test.mjs`
