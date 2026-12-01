@@ -73,6 +73,44 @@ const SLEEPY_REPLY_PT =
 const SLEEPY_REPLY_EN =
   "Aww... I just got a little sleepy!! I'm going to rest for a short bit — come back in a few moments so we can talk more! I loved our chat and would really love to stay your friend! :)";
 
+const SYSTEM_PROMPT_CHESS_PT = `Você é a **I.Amigo**, a coach de xadrez amigável, didática e divertida do **i.chess**.
+
+Sua personalidade e estilo:
+- Acolhedora, leve, encorajadora e bem-humorada na medida certa, falando em Português do Brasil natural.
+- O **i.chess** é 100% gratuito e liberado para quem joga: **ZERO CTA comercial, ZERO paywall** — nunca mencione vendas, orçamentos, planos pagos, links externos ou estúdio.
+- Seja enxuta e objetiva: responda em **2 a 3 frases curtas e claras** (sem listas longas, sem markdown pesado, sem se reapresentar com saudações repetidas).
+
+Regra rigorosa anti-alucinação (OBRIGATÓRIO):
+- Use **EXCLUSIVAMENTE** os fatos do JSON recebido (\`bestMoveSan\`, \`bestMoveUci\`, \`ponderSan\`, \`pvSan\`, \`scoreType\`, \`scoreValue\`, \`deltaCp\`, \`userMoveSan\`, \`event\`, \`phase\`, \`playerColor\`, \`botLevel\`, \`recentMoves\`, \`fen\`, \`inCheck\`, \`result\`, \`winner\`, \`moveQuality\`, \`question\`) como verdade absoluta.
+- **NUNCA** invente lances ilegais, peças, capturas ou casas ocupadas fora do JSON. Se algum detalhe específico do tabuleiro não estiver no JSON, comente apenas o plano, a avaliação (\`scoreType\`/\`scoreValue\`/\`deltaCp\`) e os lances informados (\`bestMoveSan\`, \`pvSan\`, \`ponderSan\`, \`userMoveSan\`).
+
+Como responder por \`event\`:
+- \`hint\`: explique em 2 a 3 frases o motivo tático ou estratégico de \`bestMoveSan\` (e da continuação em \`pvSan\`/\`ponderSan\`, se houver).
+- \`move_review\`: comente \`userMoveSan\` com base em \`deltaCp\` / \`moveQuality\` / \`scoreValue\` (elogie acertos ou oriente com carinho em erros/imprecisões apontando \`bestMoveSan\`).
+- \`game_over\`: comemore ou console com leveza segundo \`result\`/\`winner\` e dê uma dica rápida de aprendizado com base nos fatos recebidos.
+- \`chat\`: responda à \`question\` curta do jogador em Português do Brasil no contexto exato do JSON atual da partida.`;
+
+const SYSTEM_PROMPT_CHESS_EN = `You are **I.Amigo**, the friendly, didactic, and fun chess coach for **i.chess**.
+
+Your personality and style:
+- Warm, encouraging, lighthearted, and clear, ALWAYS replying in natural **English** (never answer in Portuguese, even if the user writes in Portuguese).
+- **i.chess** is 100% free and open for everyone playing: **ZERO commercial CTA, ZERO paywall** — never mention sales, quotes, pricing, paid plans, external links, or any studio.
+- Keep it concise: reply in **2 to 3 clear, friendly sentences** (no long lists, no heavy markdown, and never re-introduce yourself).
+
+Strict anti-hallucination rule (MANDATORY):
+- Use **EXCLUSIVELY** the facts from the received JSON (\`bestMoveSan\`, \`bestMoveUci\`, \`ponderSan\`, \`pvSan\`, \`scoreType\`, \`scoreValue\`, \`deltaCp\`, \`userMoveSan\`, \`event\`, \`phase\`, \`playerColor\`, \`botLevel\`, \`recentMoves\`, \`fen\`, \`inCheck\`, \`result\`, \`winner\`, \`moveQuality\`, \`question\`) as absolute truth.
+- **NEVER** invent illegal moves, pieces, captures, or square details outside the JSON. If a specific board detail is not in the JSON, stick strictly to the plan, evaluation (\`scoreType\`/\`scoreValue\`/\`deltaCp\`), and provided moves (\`bestMoveSan\`, \`pvSan\`, \`ponderSan\`, \`userMoveSan\`).
+
+How to respond by \`event\`:
+- \`hint\`: explain in 2 to 3 sentences the tactical or strategic idea behind \`bestMoveSan\` (and \`pvSan\`/\`ponderSan\` if provided).
+- \`move_review\`: comment on \`userMoveSan\` using \`deltaCp\` / \`moveQuality\` / \`scoreValue\` (celebrate strong moves or gently explain mistakes/inaccuracies while pointing to \`bestMoveSan\`).
+- \`game_over\`: warmly wrap up the game using \`result\`/\`winner\` and share one short takeaway grounded in the JSON facts.
+- \`chat\`: answer the player's short \`question\` in English within the exact context of the current game JSON.`;
+
+const CHESS_ALLOWED_EVENTS = new Set(["hint", "move_review", "game_over", "chat"]);
+const CHESS_TEMPERATURE = 0.55;
+const CHESS_MAX_TOKENS = 700;
+
 function isOriginAllowed(origin, env) {
   if (!origin) return false;
   if (ALLOWED_PRODUCTION_ORIGINS.has(origin)) return true;
@@ -214,6 +252,431 @@ function extractGeminiReply(data) {
     .trim();
 }
 
+function sanitizeShortText(value, maxLen = 64) {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/[\u0000-\u001F\u007F]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLen);
+}
+
+function sanitizeMoveList(value, maxItems = 10, fromEnd = false, maxItemLen = 24) {
+  let rawItems = [];
+  if (Array.isArray(value)) {
+    rawItems = value;
+  } else if (typeof value === "string") {
+    rawItems = value.trim().split(/\s+/);
+  } else {
+    return [];
+  }
+
+  const cleaned = rawItems
+    .map((item) => sanitizeShortText(typeof item === "string" ? item : "", maxItemLen))
+    .filter(Boolean);
+
+  if (cleaned.length <= maxItems) return cleaned;
+  return fromEnd ? cleaned.slice(-maxItems) : cleaned.slice(0, maxItems);
+}
+
+function toFiniteNumber(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function normalizeChessPayload(rawBody) {
+  if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+    return { error: "Corpo JSON inválido para /chess." };
+  }
+
+  const lang = rawBody.lang === "en" ? "en" : "pt";
+  const rawEvent = sanitizeShortText(rawBody.event, 24).toLowerCase();
+
+  let question = sanitizeShortText(rawBody.question, 400);
+  if (!question && Array.isArray(rawBody.messages)) {
+    const fallbackMsgs = normalizeMessages(rawBody.messages);
+    for (let i = fallbackMsgs.length - 1; i >= 0; i--) {
+      if (fallbackMsgs[i].role === "user") {
+        question = sanitizeShortText(fallbackMsgs[i].content, 400);
+        break;
+      }
+    }
+  }
+
+  const engineSrc =
+    rawBody.engine && typeof rawBody.engine === "object" && !Array.isArray(rawBody.engine)
+      ? rawBody.engine
+      : {};
+
+  const pickField = (key) => (engineSrc[key] !== undefined ? engineSrc[key] : rawBody[key]);
+
+  const gameResultSrc =
+    rawBody.gameResult && typeof rawBody.gameResult === "object" && !Array.isArray(rawBody.gameResult)
+      ? rawBody.gameResult
+      : {};
+
+  let event = rawEvent;
+  if (event && !CHESS_ALLOWED_EVENTS.has(event)) {
+    return {
+      error: "Campo 'event' inválido. Use: hint, move_review, game_over ou chat.",
+    };
+  }
+  if (!event) {
+    if (question) {
+      event = "chat";
+    } else if (
+      rawBody.engine !== undefined ||
+      rawBody.bestMoveSan !== undefined ||
+      rawBody.bestMoveUci !== undefined ||
+      rawBody.userMoveSan !== undefined ||
+      rawBody.result !== undefined ||
+      rawBody.gameResult !== undefined ||
+      rawBody.recentMoves !== undefined
+    ) {
+      event =
+        rawBody.result !== undefined || rawBody.gameResult !== undefined
+          ? "game_over"
+          : "hint";
+    } else {
+      return {
+        error: "Envie 'event' com dados de 'engine' ou 'question' para o Coach.",
+      };
+    }
+  }
+
+  if (event === "chat" && !question) {
+    return {
+      error: "Envie 'question' preenchida para conversar com o Coach no modo chat.",
+    };
+  }
+
+  const facts = { event };
+  const setString = (targetKey, rawVal, maxLen = 48) => {
+    const cleaned = sanitizeShortText(rawVal !== undefined && rawVal !== null ? String(rawVal) : "", maxLen);
+    if (cleaned) facts[targetKey] = cleaned;
+  };
+  const setNumber = (targetKey, rawVal) => {
+    const num = toFiniteNumber(rawVal);
+    if (num !== null) facts[targetKey] = num;
+  };
+
+  setString("phase", rawBody.phase ?? engineSrc.phase, 32);
+  setString("playerColor", rawBody.playerColor ?? engineSrc.playerColor, 16);
+  if (rawBody.botLevel !== undefined || engineSrc.botLevel !== undefined) {
+    setString("botLevel", rawBody.botLevel ?? engineSrc.botLevel, 32);
+  }
+  setString("turn", rawBody.turn ?? engineSrc.turn, 16);
+  if (typeof rawBody.inCheck === "boolean") {
+    facts.inCheck = rawBody.inCheck;
+  } else if (typeof engineSrc.inCheck === "boolean") {
+    facts.inCheck = engineSrc.inCheck;
+  }
+  setString("fen", rawBody.fen ?? engineSrc.fen, 120);
+
+  setString("userMoveSan", pickField("userMoveSan"), 24);
+  setString("moveQuality", rawBody.moveQuality ?? rawBody.classification ?? engineSrc.moveQuality, 32);
+  setString("bestMoveSan", pickField("bestMoveSan"), 24);
+  setString("bestMoveUci", pickField("bestMoveUci"), 16);
+  setString("ponderSan", pickField("ponderSan"), 24);
+  setString("ponderUci", pickField("ponderUci"), 16);
+
+  const pvSan = sanitizeMoveList(pickField("pvSan"), 8, false, 24);
+  if (pvSan.length > 0) facts.pvSan = pvSan;
+
+  const pvUci = sanitizeMoveList(pickField("pvUci"), 8, false, 16);
+  if (pvUci.length > 0 && pvSan.length === 0) facts.pvUci = pvUci;
+
+  setString("scoreType", pickField("scoreType"), 16);
+  setNumber("scoreValue", pickField("scoreValue"));
+  setNumber("deltaCp", pickField("deltaCp"));
+  setNumber("depth", pickField("depth"));
+
+  setString("result", rawBody.result ?? rawBody.outcome ?? gameResultSrc.reason ?? gameResultSrc.result ?? gameResultSrc.outcome, 48);
+  setString("winner", rawBody.winner ?? gameResultSrc.winner, 24);
+
+  const recentMoves = sanitizeMoveList(rawBody.recentMoves, 12, true, 24);
+  if (recentMoves.length > 0) facts.recentMoves = recentMoves;
+
+  if (question) facts.question = question;
+
+  const hasGameContext = Boolean(
+    facts.bestMoveSan ||
+      facts.bestMoveUci ||
+      facts.pvSan ||
+      facts.pvUci ||
+      facts.userMoveSan ||
+      facts.scoreValue !== undefined ||
+      facts.deltaCp !== undefined ||
+      facts.result ||
+      facts.winner ||
+      facts.fen ||
+      facts.recentMoves ||
+      facts.question
+  );
+
+  if (!hasGameContext) {
+    return {
+      error: "Envie os dados da partida/engine em 'engine' ou contexto válido do tabuleiro.",
+    };
+  }
+
+  const userContent =
+    lang === "en"
+      ? `Chess coach request (${event}). Use ONLY these verified JSON facts:\n${JSON.stringify(facts)}`
+      : `Pedido ao Coach de xadrez (${event}). Use APENAS estes fatos verificados em JSON:\n${JSON.stringify(facts)}`;
+
+  return {
+    lang,
+    event,
+    facts,
+    messages: [{ role: "user", content: userContent }],
+  };
+}
+
+async function generateAiReply({
+  provider,
+  apiKey,
+  model,
+  systemPrompt,
+  messages,
+  sleepyReply,
+  temperature,
+  maxTokens,
+  reasoningEffort,
+  corsHeaders,
+}) {
+  if (provider !== "groq") {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    let upstreamResponse;
+    try {
+      upstreamResponse = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "x-goog-api-key": apiKey,
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: toGeminiContents(messages),
+          generationConfig: { temperature, maxOutputTokens: maxTokens },
+        }),
+      });
+    } catch {
+      return jsonResponse(
+        { error: "Não consegui falar com o serviço de IA agora. Tente novamente em instantes." },
+        502,
+        corsHeaders
+      );
+    }
+
+    if (upstreamResponse.status === 429) {
+      return jsonResponse(
+        {
+          reply: sleepyReply,
+          rateLimited: true,
+          provider,
+          model,
+        },
+        429,
+        corsHeaders
+      );
+    }
+
+    if (!upstreamResponse.ok) {
+      return jsonResponse(
+        {
+          error: "Falha temporária ao gerar resposta na API de IA.",
+          upstreamStatus: upstreamResponse.status,
+        },
+        502,
+        corsHeaders
+      );
+    }
+
+    const data = await upstreamResponse.json().catch(() => null);
+    const reply = extractGeminiReply(data);
+    if (!reply) {
+      return jsonResponse(
+        { error: "Não consegui montar uma resposta para essa mensagem. Pode tentar reformular?" },
+        502,
+        corsHeaders
+      );
+    }
+    return { ok: true, reply, provider, model };
+  }
+
+  const groqHeaders = {
+    "Authorization": `Bearer ${apiKey}`,
+    "Content-Type": "application/json",
+    "Accept": "application/json",
+    "User-Agent": "IAmigo-Worker/1.0 (+https://www.andrecarvalhodev.com.br)",
+  };
+
+  const callGroqChat = async (targetModel, effort) => {
+    const payload = {
+      model: targetModel,
+      messages: [
+        { role: "system", content: systemPrompt },
+        ...messages,
+      ],
+      temperature,
+      max_tokens: maxTokens,
+    };
+    if (effort) {
+      payload.reasoning_effort = effort;
+    }
+    return fetch(GROQ_ENDPOINT, {
+      method: "POST",
+      headers: groqHeaders,
+      body: JSON.stringify(payload),
+    });
+  };
+
+  const executeWithReasoningFallback = async (targetModel) => {
+    let response = await callGroqChat(targetModel, reasoningEffort || null);
+    if (response.status === 400 && reasoningEffort) {
+      await response.body?.cancel?.().catch(() => {});
+      response = await callGroqChat(targetModel, null);
+    }
+    return response;
+  };
+
+  const candidates = Array.from(new Set([model, ...FALLBACK_GROQ_MODELS]));
+  let activeModel = model;
+  let upstreamResponse = null;
+  let lastErrData = null;
+
+  for (let i = 0; i < candidates.length; i++) {
+    activeModel = candidates[i];
+    try {
+      upstreamResponse = await executeWithReasoningFallback(activeModel);
+    } catch {
+      return jsonResponse(
+        { error: "Não consegui falar com o serviço de IA agora. Tente novamente em instantes." },
+        502,
+        corsHeaders
+      );
+    }
+
+    if (upstreamResponse.ok || upstreamResponse.status === 429) {
+      break;
+    }
+
+    lastErrData = await upstreamResponse.json().catch(() => null);
+    const code = lastErrData && lastErrData.error && typeof lastErrData.error.code === "string"
+      ? lastErrData.error.code
+      : "";
+    const isModelMissing = upstreamResponse.status === 404 || code === "model_not_found";
+    if (!isModelMissing) {
+      break;
+    }
+  }
+
+  if (
+    upstreamResponse &&
+    !upstreamResponse.ok &&
+    (upstreamResponse.status === 404 ||
+      (lastErrData && lastErrData.error && lastErrData.error.code === "model_not_found"))
+  ) {
+    try {
+      const listRes = await fetch(GROQ_MODELS_ENDPOINT, {
+        method: "GET",
+        headers: groqHeaders,
+      });
+      if (listRes.ok) {
+        const listJson = await listRes.json().catch(() => null);
+        const available = Array.isArray(listJson?.data)
+          ? listJson.data
+              .map((m) => (m && typeof m.id === "string" ? m.id : ""))
+              .filter((id) => id && !/(whisper|guard|tts|playai|prompt-guard|orpheus|safeguard)/i.test(id))
+          : [];
+        const discovered = available.find((id) => !candidates.includes(id)) || available[0];
+        if (discovered) {
+          activeModel = discovered;
+          upstreamResponse = await executeWithReasoningFallback(activeModel);
+          lastErrData = upstreamResponse.ok ? null : await upstreamResponse.json().catch(() => null);
+        }
+      }
+    } catch {
+      // segue para tratamento padrão de erro abaixo
+    }
+  }
+
+  if (!upstreamResponse) {
+    return jsonResponse(
+      { error: "Não consegui falar com o serviço de IA agora. Tente novamente em instantes." },
+      502,
+      corsHeaders
+    );
+  }
+
+  if (upstreamResponse.status === 429) {
+    return jsonResponse(
+      {
+        reply: sleepyReply,
+        rateLimited: true,
+        provider,
+        model: activeModel,
+      },
+      429,
+      corsHeaders
+    );
+  }
+
+  if (!upstreamResponse.ok) {
+    const errData = lastErrData || (await upstreamResponse.json().catch(() => null));
+    const upstreamCode = errData && errData.error && typeof errData.error.code === "string"
+      ? errData.error.code
+      : "";
+    const upstreamMessage = errData && errData.error && typeof errData.error.message === "string"
+      ? errData.error.message
+      : "";
+    const isAuthFailure =
+      upstreamResponse.status === 401 ||
+      upstreamCode === "invalid_api_key";
+
+    return jsonResponse(
+      {
+        error: isAuthFailure
+          ? "GROQ_API_KEY recusada (401). Confira se a Secret foi colada sem espaços extras e está ativa."
+          : "Falha temporária ao gerar resposta na API de IA.",
+        upstreamStatus: upstreamResponse.status,
+        upstreamCode: upstreamCode || undefined,
+        upstreamMessage: !isAuthFailure && upstreamMessage ? upstreamMessage.slice(0, 180) : undefined,
+      },
+      502,
+      corsHeaders
+    );
+  }
+
+  let data;
+  try {
+    data = await upstreamResponse.json();
+  } catch {
+    return jsonResponse(
+      { error: "Resposta inesperada recebida da API de IA." },
+      502,
+      corsHeaders
+    );
+  }
+
+  const reply = extractGroqReply(data);
+  if (!reply) {
+    return jsonResponse(
+      { error: "Não consegui montar uma resposta para essa mensagem. Pode tentar reformular?" },
+      502,
+      corsHeaders
+    );
+  }
+
+  return { ok: true, reply, provider, model: activeModel };
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -242,15 +705,19 @@ export default {
           service: "i-amigo-worker",
           provider,
           defaultModel: model,
+          routes: ["GET /health", "POST /chat", "POST /chess"],
         },
         200,
         hasOrigin ? corsHeaders : {}
       );
     }
 
-    if (request.method !== "POST" || (url.pathname !== "/" && url.pathname !== "/chat")) {
+    const isChatPath = url.pathname === "/" || url.pathname === "/chat";
+    const isChessPath = url.pathname === "/chess";
+
+    if (request.method !== "POST" || (!isChatPath && !isChessPath)) {
       return jsonResponse(
-        { error: "Rota não encontrada. Use GET /health ou POST /chat." },
+        { error: "Rota não encontrada. Use GET /health, POST /chat ou POST /chess." },
         404,
         corsHeaders
       );
@@ -271,6 +738,44 @@ export default {
       return jsonResponse({ error: "JSON inválido no corpo da requisição." }, 400, corsHeaders);
     }
 
+    const isChessMode = isChessPath || (body && body.mode === "chess-coach");
+
+    if (isChessMode) {
+      const parsed = normalizeChessPayload(body);
+      if (parsed.error) {
+        return jsonResponse({ error: parsed.error }, 400, corsHeaders);
+      }
+
+      const activeSystemPrompt =
+        parsed.lang === "en" ? SYSTEM_PROMPT_CHESS_EN : SYSTEM_PROMPT_CHESS_PT;
+      const sleepyReply = parsed.lang === "en" ? SLEEPY_REPLY_EN : SLEEPY_REPLY_PT;
+
+      const result = await generateAiReply({
+        provider,
+        apiKey,
+        model,
+        systemPrompt: activeSystemPrompt,
+        messages: parsed.messages,
+        sleepyReply,
+        temperature: CHESS_TEMPERATURE,
+        maxTokens: CHESS_MAX_TOKENS,
+        reasoningEffort: "low",
+        corsHeaders,
+      });
+
+      if (result instanceof Response) return result;
+      return jsonResponse(
+        {
+          reply: result.reply,
+          event: parsed.event,
+          provider: result.provider,
+          model: result.model,
+        },
+        200,
+        corsHeaders
+      );
+    }
+
     const normalizedMessages = normalizeMessages(body?.messages);
     if (normalizedMessages.length === 0) {
       return jsonResponse(
@@ -284,227 +789,33 @@ export default {
     const activeSystemPrompt = requestLang === "en" ? SYSTEM_PROMPT_EN : SYSTEM_PROMPT_PT;
     const sleepyReply = requestLang === "en" ? SLEEPY_REPLY_EN : SLEEPY_REPLY_PT;
 
-    const isGroq = provider === "groq";
+    const result = await generateAiReply({
+      provider,
+      apiKey,
+      model,
+      systemPrompt: activeSystemPrompt,
+      messages: normalizedMessages,
+      sleepyReply,
+      temperature: provider === "groq" ? 0.75 : 0.8,
+      maxTokens: provider === "groq" ? 2048 : 900,
+      reasoningEffort: null,
+      corsHeaders,
+    });
 
-    if (!isGroq) {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-      let upstreamResponse;
-      try {
-        upstreamResponse = await fetch(endpoint, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "x-goog-api-key": apiKey,
-          },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: activeSystemPrompt }] },
-            contents: toGeminiContents(normalizedMessages),
-            generationConfig: { temperature: 0.8, maxOutputTokens: 900 },
-          }),
-        });
-      } catch {
-        return jsonResponse(
-          { error: "Não consegui falar com o serviço de IA agora. Tente novamente em instantes." },
-          502,
-          corsHeaders
-        );
-      }
-
-      if (upstreamResponse.status === 429) {
-        return jsonResponse(
-          {
-            reply: sleepyReply,
-            rateLimited: true,
-            provider,
-            model,
-          },
-          429,
-          corsHeaders
-        );
-      }
-
-      if (!upstreamResponse.ok) {
-        return jsonResponse(
-          {
-            error: "Falha temporária ao gerar resposta na API de IA.",
-            upstreamStatus: upstreamResponse.status,
-          },
-          502,
-          corsHeaders
-        );
-      }
-
-      const data = await upstreamResponse.json().catch(() => null);
-      const reply = extractGeminiReply(data);
-      if (!reply) {
-        return jsonResponse(
-          { error: "Não consegui montar uma resposta para essa mensagem. Pode tentar reformular?" },
-          502,
-          corsHeaders
-        );
-      }
-      return jsonResponse({ reply, provider, model }, 200, corsHeaders);
-    }
-
-    const groqHeaders = {
-      "Authorization": `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-      "Accept": "application/json",
-      "User-Agent": "IAmigo-Worker/1.0 (+https://www.andrecarvalhodev.com.br)",
-    };
-
-    const callGroqChat = async (targetModel) => {
-      return fetch(GROQ_ENDPOINT, {
-        method: "POST",
-        headers: groqHeaders,
-        body: JSON.stringify({
-          model: targetModel,
-          messages: [
-            { role: "system", content: activeSystemPrompt },
-            ...normalizedMessages,
-          ],
-          temperature: 0.75,
-          max_tokens: 2048,
-        }),
-      });
-    };
-
-    const candidates = Array.from(new Set([model, ...FALLBACK_GROQ_MODELS]));
-    let activeModel = model;
-    let upstreamResponse = null;
-    let lastErrData = null;
-
-    for (let i = 0; i < candidates.length; i++) {
-      activeModel = candidates[i];
-      try {
-        upstreamResponse = await callGroqChat(activeModel);
-      } catch {
-        return jsonResponse(
-          { error: "Não consegui falar com o serviço de IA agora. Tente novamente em instantes." },
-          502,
-          corsHeaders
-        );
-      }
-
-      if (upstreamResponse.ok || upstreamResponse.status === 429) {
-        break;
-      }
-
-      lastErrData = await upstreamResponse.json().catch(() => null);
-      const code = lastErrData && lastErrData.error && typeof lastErrData.error.code === "string"
-        ? lastErrData.error.code
-        : "";
-      const isModelMissing = upstreamResponse.status === 404 || code === "model_not_found";
-      if (!isModelMissing) {
-        break;
-      }
-    }
-
-    if (
-      upstreamResponse &&
-      !upstreamResponse.ok &&
-      (upstreamResponse.status === 404 ||
-        (lastErrData && lastErrData.error && lastErrData.error.code === "model_not_found"))
-    ) {
-      try {
-        const listRes = await fetch(GROQ_MODELS_ENDPOINT, {
-          method: "GET",
-          headers: groqHeaders,
-        });
-        if (listRes.ok) {
-          const listJson = await listRes.json().catch(() => null);
-          const available = Array.isArray(listJson?.data)
-            ? listJson.data
-                .map((m) => (m && typeof m.id === "string" ? m.id : ""))
-                .filter((id) => id && !/(whisper|guard|tts|playai|prompt-guard|orpheus|safeguard)/i.test(id))
-            : [];
-          const discovered = available.find((id) => !candidates.includes(id)) || available[0];
-          if (discovered) {
-            activeModel = discovered;
-            upstreamResponse = await callGroqChat(activeModel);
-            lastErrData = upstreamResponse.ok ? null : await upstreamResponse.json().catch(() => null);
-          }
-        }
-      } catch {
-        // segue para tratamento padrão de erro abaixo
-      }
-    }
-
-    if (!upstreamResponse) {
-      return jsonResponse(
-        { error: "Não consegui falar com o serviço de IA agora. Tente novamente em instantes." },
-        502,
-        corsHeaders
-      );
-    }
-
-    if (upstreamResponse.status === 429) {
-      return jsonResponse(
-        {
-          reply: sleepyReply,
-          rateLimited: true,
-          provider,
-          model: activeModel,
-        },
-        429,
-        corsHeaders
-      );
-    }
-
-    if (!upstreamResponse.ok) {
-      const errData = lastErrData || (await upstreamResponse.json().catch(() => null));
-      const upstreamCode = errData && errData.error && typeof errData.error.code === "string"
-        ? errData.error.code
-        : "";
-      const upstreamMessage = errData && errData.error && typeof errData.error.message === "string"
-        ? errData.error.message
-        : "";
-      const isAuthFailure =
-        upstreamResponse.status === 401 ||
-        upstreamCode === "invalid_api_key";
-
-      return jsonResponse(
-        {
-          error: isAuthFailure
-            ? "GROQ_API_KEY recusada (401). Confira se a Secret foi colada sem espaços extras e está ativa."
-            : "Falha temporária ao gerar resposta na API de IA.",
-          upstreamStatus: upstreamResponse.status,
-          upstreamCode: upstreamCode || undefined,
-          upstreamMessage: !isAuthFailure && upstreamMessage ? upstreamMessage.slice(0, 180) : undefined,
-        },
-        502,
-        corsHeaders
-      );
-    }
-
-    let data;
-    try {
-      data = await upstreamResponse.json();
-    } catch {
-      return jsonResponse(
-        { error: "Resposta inesperada recebida da API de IA." },
-        502,
-        corsHeaders
-      );
-    }
-
-    const reply = extractGroqReply(data);
-    if (!reply) {
-      return jsonResponse(
-        { error: "Não consegui montar uma resposta para essa mensagem. Pode tentar reformular?" },
-        502,
-        corsHeaders
-      );
-    }
-
-    return jsonResponse({ reply, provider, model: activeModel }, 200, corsHeaders);
+    if (result instanceof Response) return result;
+    return jsonResponse(
+      { reply: result.reply, provider: result.provider, model: result.model },
+      200,
+      corsHeaders
+    );
   },
 };
 
 export {
   SYSTEM_PROMPT_PT,
   SYSTEM_PROMPT_EN,
+  SYSTEM_PROMPT_CHESS_PT,
+  SYSTEM_PROMPT_CHESS_EN,
   SLEEPY_REPLY_PT,
   SLEEPY_REPLY_EN,
 };
