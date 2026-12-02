@@ -342,6 +342,18 @@ function resolveStaticFile(pathname, rootDir = __dirname) {
     };
   }
 
+  if (normalized.startsWith('/brand/') && normalized.length > 7) {
+    const relPath = normalized.slice(7);
+    const brandRoot = path.resolve(rootDir, 'brand');
+    const resolved = path.resolve(brandRoot, relPath);
+    if (!resolved.startsWith(brandRoot + path.sep)) return null;
+
+    return {
+      filePath: resolved,
+      isConfigJs: false,
+    };
+  }
+
   return null;
 }
 

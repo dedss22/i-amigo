@@ -1,0 +1,30 @@
+{
+  "nome": "I.Amigo",
+  "bg": "#0369A1",
+  "bg2": "#075985",
+  "accent": "#FBBF24",
+  "ink": "#0B1220",
+  "on_bg": "#FFFFFF",
+  "tagline_pt": "Sua I.A Amiga! Papo leve sobre qualquer assunto",
+  "tagline_en": "Your friendly A.I. for easygoing conversations",
+  "chips_pt": [
+    "Chat com I.A",
+    "Acolhedor",
+    "Leve"
+  ],
+  "chips_en": [
+    "AI chat",
+    "Friendly",
+    "Lightweight"
+  ],
+  "conceito": "O símbolo é um balão de conversa que virou personagem: dois olhinhos e um sorriso transformam o chat numa amiga, e a faísca âmbar no canto sinaliza a inteligência artificial. O azul-céu herdado do app traz calma e confiança sobre o navy noturno, e o âmbar dá o toque caloroso e humano.",
+  "paleta": {
+    "ceu": "#38BDF8",
+    "ceu_profundo": "#0284C7",
+    "oceano": "#0369A1",
+    "navy": "#0B1220",
+    "ambar": "#FBBF24",
+    "bochecha": "#FB7185"
+  },
+  "contraste_on_bg": 5.93
+}
