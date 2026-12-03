@@ -174,6 +174,21 @@ body {
   }
 }
 
+/* Brand mark (brand/mark.svg) replaces the orb visuals, same 40px slot */
+.iamigo-orb--mark {
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+
+.iamigo-orb-mark {
+  display: block;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 4px 10px rgba(56, 189, 248, 0.28));
+  animation: orbFloat 4.2s ease-in-out infinite;
+}
+
 /* Mode Badge */
 .iamigo-badge {
   display: inline-flex;
@@ -340,21 +355,9 @@ body {
   flex-shrink: 0;
   width: 28px;
   height: 28px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: radial-gradient(circle at 35% 30%, rgba(224, 242, 254, 0.35), rgba(56, 189, 248, 0.14) 60%, var(--bg-surface));
-  border: 1px solid rgba(56, 189, 248, 0.35);
+  display: block;
+  background: url('../brand/mark.svg') center / contain no-repeat;
   margin-bottom: 2px;
-}
-
-.iamigo-msg-avatar::after {
-  content: '';
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 32% 30%, #F0F9FF 0%, #38BDF8 60%, #0284C7 100%);
-  box-shadow: 0 0 8px rgba(56, 189, 248, 0.65);
 }
 
 .iamigo-bubble {
@@ -918,6 +921,7 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .iamigo-orb-core,
   .iamigo-orb-ring,
+  .iamigo-orb-mark,
   .iamigo-typing-dot,
   .iamigo-msg {
     animation: none;

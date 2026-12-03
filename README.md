@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./brand/logo.svg" alt="I.Amigo" width="360" />
+</p>
+
 # I.Amigo — Sua I.A Amiga!
 
 Assistente conversacional leve, acolhedora e direta ao ponto: ela já abre direto no chat com uma vibe amigável para conversar sobre qualquer assunto — dia a dia, música, filmes, café, estudos, código ou ideias — e só menciona de forma bem sutil que faz parte do estúdio do André (`andrecarvalhodev.com.br`) caso a pessoa pergunte ou traga a ideia de criar um site, sistema, app ou automação.
